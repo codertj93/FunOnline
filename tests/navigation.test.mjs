@@ -1,0 +1,61 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { shapes, paths } from '../src/ui/iconPaths.ts'
+
+const files = (dir) =>
+  readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.tsx'))
+const read = (path) => readFileSync(path, 'utf8')
+test('N1 M1 P1 P2 · internal routes resolve to screens', () => {
+  const screens = files('src/app').map(
+    (f) =>
+      '/' +
+      f
+        .replace(/\([^/]+\)\//g, '')
+        .replace(/(?:^|\/)index\.tsx$/, '')
+        .replace(/\.tsx$/, ''),
+  )
+  const routes = files('src/features').flatMap((f) =>
+    [
+      ...read('src/features/' + f).matchAll(/['"](\/[a-zA-Z0-9/\[\]-]+)['"]/g),
+    ].map((m) => m[1]),
+  )
+  assert.ok(routes.length >= 12)
+  assert.deepEqual(
+    routes.filter((r) => !screens.includes(r)),
+    [],
+  )
+})
+test('M2 · one shared Mini, queue and track markers are distinct', () => {
+  const code = files('src')
+    .map((f) => read('src/' + f))
+    .join('\n')
+  assert.equal(code.match(/<Mini\s*\/>/g)?.length, 1)
+  assert.doesNotMatch(read('src/features/Section.tsx'), /<Mini/)
+  assert.doesNotMatch(read('src/features/music/index.tsx'), /<QueueIcon size=/)
+})
+test('T11 · selected tabs and favorites use filled artwork, not tint alone', () => {
+  for (const name of [
+    'Landscape',
+    'Journal',
+    'RecordDisc',
+    'MusicNotes',
+    'Profile',
+    'Heart',
+  ]) {
+    assert.ok(paths(name, true).ink)
+    assert.notDeepEqual(paths(name, false), paths(name, true))
+  }
+  for (const [name, shape] of Object.entries(shapes)) {
+    assert.ok(shape.line || shape.ink, name)
+    for (const path of Object.values(shape))
+      assert.doesNotMatch(path, /NaN|undefined|Infinity/)
+  }
+})
+
+test('T11 · channels, library and queue have separate pictograms', () => {
+  assert.match(read('src/app/(tabs)/_layout.tsx'), /Glyph: MusicNotes/)
+  assert.match(read('src/features/news/index.tsx'), /icon=\{ChannelList\}/)
+  assert.match(read('src/features/music/index.tsx'), /icon=\{QueueIcon\}/)
+  assert.equal(new Set(['MusicNotes', 'List', 'Queue'].map(name => paths(name).line)).size, 3)
+})

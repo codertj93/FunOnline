@@ -1,0 +1,162 @@
+{
+  "clock": "2026-12-22T00:10:00Z",
+  "cases": [
+    {
+      "name": "空摘要",
+      "schema": "Article",
+      "status": 200,
+      "body": {
+        "id": "a_1",
+        "title": "合成样本",
+        "sourceName": "测试源",
+        "credit": "测试作者",
+        "updatedAt": "2026-12-22T00:00:00Z",
+        "rights": {
+          "display": true,
+          "save": false,
+          "stream": false,
+          "background": false,
+          "expiresAt": "2027-01-01T00:00:00Z",
+          "region": [
+            "CN"
+          ]
+        },
+        "removed": false,
+        "summary": null,
+        "canonicalUrl": "https://news.invalid/a",
+        "publishedAt": "2026-12-22T00:00:00Z",
+        "channelIds": [
+          "tech"
+        ]
+      }
+    },
+    {
+      "name": "可看不可保存",
+      "schema": "Wallpaper",
+      "status": 200,
+      "body": {
+        "id": "w_1",
+        "title": "合成样本",
+        "sourceName": "测试源",
+        "credit": "测试作者",
+        "updatedAt": "2026-12-22T00:00:00Z",
+        "rights": {
+          "display": true,
+          "save": false,
+          "stream": false,
+          "background": false,
+          "expiresAt": "2027-01-01T00:00:00Z",
+          "region": [
+            "CN"
+          ]
+        },
+        "removed": false,
+        "thumb": {
+          "url": "https://cdn.invalid/t.jpg",
+          "width": 320,
+          "height": 480,
+          "alt": "测试山景"
+        },
+        "preview": {
+          "url": "https://cdn.invalid/t.jpg",
+          "width": 320,
+          "height": 480,
+          "alt": "测试山景"
+        },
+        "categoryIds": [
+          "c1"
+        ]
+      }
+    },
+    {
+      "name": "拒绝下载",
+      "schema": "Error",
+      "status": 403,
+      "body": {
+        "code": "RIGHTS_DENIED",
+        "requestId": "test_1",
+        "retryable": false,
+        "retryAfter": null
+      }
+    },
+    {
+      "name": "撤稿",
+      "schema": "Error",
+      "status": 410,
+      "body": {
+        "code": "REMOVED",
+        "requestId": "test_1",
+        "retryable": false,
+        "retryAfter": null
+      }
+    },
+    {
+      "name": "限流",
+      "schema": "Error",
+      "status": 429,
+      "headers": {
+        "Retry-After": "30"
+      },
+      "body": {
+        "code": "RATE_LIMITED",
+        "requestId": "test_1",
+        "retryable": true,
+        "retryAfter": 30
+      }
+    },
+    {
+      "name": "已缓存响应到期",
+      "schema": "Playback",
+      "status": 200,
+      "body": {
+        "id": "t_1",
+        "url": "https://cdn.invalid/t",
+        "expiresAt": "2026-12-22T00:05:00Z",
+        "allowBackground": false,
+        "durationMs": 41000,
+        "rights": {
+          "display": true,
+          "save": false,
+          "stream": true,
+          "background": false,
+          "expiresAt": "2027-01-01T00:00:00Z",
+          "region": [
+            "CN"
+          ]
+        }
+      }
+    },
+    {
+      "name": "短链过期",
+      "schema": "Error",
+      "status": 403,
+      "body": {
+        "code": "LINK_EXPIRED",
+        "requestId": "test_1",
+        "retryable": false,
+        "retryAfter": null
+      }
+    },
+    {
+      "name": "键冲突",
+      "schema": "Error",
+      "status": 409,
+      "body": {
+        "code": "KEY_CONFLICT",
+        "requestId": "test_1",
+        "retryable": false,
+        "retryAfter": null
+      }
+    },
+    {
+      "name": "空末页",
+      "schema": "TrackPage",
+      "status": 200,
+      "body": {
+        "items": [],
+        "revision": "r1",
+        "nextCursor": null
+      }
+    }
+  ]
+}

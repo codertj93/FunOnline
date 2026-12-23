@@ -1,0 +1,549 @@
+# Client: @jett93/funonline | 0584c89e-ec73-4011-b710-db4ac107f604
+openapi: 3.1.0
+info:
+  title: 随身画报 · 受控内容网关
+  version: 0.2.0
+  description: >-
+    M0 提案，非线上地址。仅 HTTPS，客户端无供应商密钥。UTC Z，毫秒，字节。游客无账户。对每次访问由网关复核地区，客户端不能自行提权。
+
+    授权为本地开关、有效配置及最新 rights 的交集。字段缺失、过期、地区不符、时间不可信均拒绝。展示是后续动作前提，后台另需 stream、background 和
+    allowBackground。列表剔除不可展示项。撤稿返回 410，媒体地址过期单独处理。
+
+    游标不透明，绑定域、筛选、排序、地区、limit、revision，10 分钟失效。沿用同参数，null 结束。错参 400，过期或版本漂移 409，丢弃旧页并从头拉取一次。重复游标停取。按 ID
+    去重，切换查询取消旧代次。
+
+    读超时 8s，网络或可重试 5xx 退避 0.5/1s 加抖动，至多两次。429 遵循 Retry-After，不早于指定时间。POST 不自动重发。错误体不回显输入。日志去查询串、地址、反馈及标识。
+
+    写请求每次意图随机 UUID v4。签链 operationId 等于 Idempotency-Key。按方法、路径、键原子保留 24h，比对规范 JSON 请求摘要，同行并发合并，同体重放原状态与响应，异体
+    409。重放先复核许可，已过期返回 403 LINK_EXPIRED。续签用新键一次。反馈超时保留原键供人工重试，超窗不自动再投。批查只读免键。
+
+    短链不超过 5 分钟且不晚于授权到期，响应 no-store。CDN 过期 403 LINK_EXPIRED，仅此或已知到期可续签。外链及每次重定向必须命中域名白名单。壁纸、资讯、音乐新鲜期分别 600、180、900
+    秒，上限取配置和许可剩余时间。
+servers:
+  - url: https://gateway.invalid
+security: []
+paths:
+  /v1/config:
+    get:
+      operationId: config
+      summary: 启动配置，服务端按授权与访问地区确定 region
+      parameters:
+        - {in: query, name: platform, required: true, schema: {type: string, enum: [ios, android]}}
+        - {in: query, name: build, required: true, schema: {type: integer, minimum: 1}}
+        - {in: query, name: locale, required: true, schema: {type: string, enum: [zh-CN]}}
+      responses:
+        '200': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/Config'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+  /v1/wallpapers:
+    get:
+      operationId: wallpapers
+      summary: 精选按编辑序，最新按发布时间及 ID 倒序。分类与提交搜索取交集
+      parameters:
+        - {in: query, name: region, required: true, schema: {type: string, minLength: 1, pattern: '^[A-Z]{2}$'}}
+        - {in: query, name: sort, required: false, schema: {type: string, enum: [featured, latest], default: featured}}
+        - {in: query, name: categoryId, required: false, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: query, name: q, required: false, schema: {type: string, minLength: 1, maxLength: 40, pattern: \S}}
+        - {in: query, name: limit, required: false, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
+        - {in: query, name: cursor, required: false, schema: {type: string, minLength: 1, maxLength: 2048}}
+      responses:
+        '200': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/WallpaperPage'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '409': {$ref: '#/components/responses/E409'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+  /v1/wallpapers/{id}:
+    get:
+      operationId: getWallpaper
+      summary: 详情，撤回返回 410
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: query, name: region, required: true, schema: {type: string, minLength: 1, pattern: '^[A-Z]{2}$'}}
+      responses:
+        '200': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/Wallpaper'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '404': {$ref: '#/components/responses/E404'}
+        '410': {$ref: '#/components/responses/E410'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+  /v1/articles/{id}:
+    get:
+      operationId: getArticle
+      summary: 详情，撤回返回 410
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: query, name: region, required: true, schema: {type: string, minLength: 1, pattern: '^[A-Z]{2}$'}}
+      responses:
+        '200': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/Article'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '404': {$ref: '#/components/responses/E404'}
+        '410': {$ref: '#/components/responses/E410'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+  /v1/wallpapers/{id}/download:
+    post:
+      operationId: download
+      summary: 仅 save 有效时签发原图短链
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: header, name: Idempotency-Key, required: true, schema: {type: string, minLength: 1, format: uuid}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Issue'}}}
+      responses:
+        '200': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/Download'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '404': {$ref: '#/components/responses/E404'}
+        '409': {$ref: '#/components/responses/E409'}
+        '410': {$ref: '#/components/responses/E410'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+  /v1/articles:
+    get:
+      operationId: articles
+      summary: 频道内按发布时间及 ID 倒序
+      parameters:
+        - {in: query, name: region, required: true, schema: {type: string, minLength: 1, pattern: '^[A-Z]{2}$'}}
+        - {in: query, name: channel, required: false, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: query, name: limit, required: false, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
+        - {in: query, name: cursor, required: false, schema: {type: string, minLength: 1, maxLength: 2048}}
+      responses:
+        '200': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/ArticlePage'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '409': {$ref: '#/components/responses/E409'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+  /v1/playlists:
+    get:
+      operationId: playlists
+      summary: 曲风及推荐筛选
+      parameters:
+        - {in: query, name: region, required: true, schema: {type: string, minLength: 1, pattern: '^[A-Z]{2}$'}}
+        - {in: query, name: genre, required: false, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: query, name: featured, required: false, schema: {type: boolean}}
+        - {in: query, name: limit, required: false, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
+        - {in: query, name: cursor, required: false, schema: {type: string, minLength: 1, maxLength: 2048}}
+      responses:
+        '200': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/PlaylistPage'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '409': {$ref: '#/components/responses/E409'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+  /v1/playlists/{id}/tracks:
+    get:
+      operationId: tracks
+      summary: 传歌单 revision，按固定序号分页，版本变化返回 409
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: query, name: region, required: true, schema: {type: string, minLength: 1, pattern: '^[A-Z]{2}$'}}
+        - {in: query, name: revision, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+        - {in: query, name: limit, required: false, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
+        - {in: query, name: cursor, required: false, schema: {type: string, minLength: 1, maxLength: 2048}}
+      responses:
+        '200': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/TrackPage'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '404': {$ref: '#/components/responses/E404'}
+        '409': {$ref: '#/components/responses/E409'}
+        '410': {$ref: '#/components/responses/E410'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+  /v1/tracks/{id}/playback:
+    post:
+      operationId: playback
+      summary: 仅 stream 有效且 playable 时签发
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: header, name: Idempotency-Key, required: true, schema: {type: string, minLength: 1, format: uuid}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Issue'}}}
+      responses:
+        '200': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/Playback'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '404': {$ref: '#/components/responses/E404'}
+        '409': {$ref: '#/components/responses/E409'}
+        '410': {$ref: '#/components/responses/E410'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+  /v1/availability:
+    post:
+      operationId: availability
+      summary: 只读批查，按请求顺序逐项返回，非 available 全权限置否，unknown 不标撤稿
+      parameters: []
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Batch'}}}
+      responses:
+        '200': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/Results'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+  /v1/feedback:
+    post:
+      operationId: feedback
+      summary: 正文去首尾空白后按 Unicode 码点计数，匿名提交
+      parameters:
+        - {in: header, name: Idempotency-Key, required: true, schema: {type: string, minLength: 1, format: uuid}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/Feedback'}}}
+      responses:
+        '201': {description: 成功, content: {application/json: {schema: {$ref: '#/components/schemas/Ticket'}}}}
+        '400': {$ref: '#/components/responses/E400'}
+        '403': {$ref: '#/components/responses/E403'}
+        '409': {$ref: '#/components/responses/E409'}
+        '429': {$ref: '#/components/responses/E429'}
+        '503': {$ref: '#/components/responses/E503'}
+        default: {$ref: '#/components/responses/Other'}
+components:
+  schemas:
+    Id:
+      type: string
+      minLength: 1
+      pattern: ^[A-Za-z0-9_-]{1,96}$
+      description: 网关按 (kind,source,externalId) 永久唯一映射，跨页跨修订不变，永不复用。冒号保留给本机隔离空间。
+    Rights:
+      type: object
+      required:
+        - display
+        - save
+        - stream
+        - background
+        - expiresAt
+        - region
+      properties:
+        display: {type: boolean}
+        save: {type: boolean}
+        stream: {type: boolean}
+        background: {type: boolean}
+        expiresAt: {type: string, minLength: 1, format: date-time, pattern: Z$}
+        region: {type: array, items: {type: string, minLength: 1, pattern: '^[A-Z]{2}$'}, uniqueItems: true, description: ISO 3166-1 alpha-2 许可集合，空集全禁。}
+      additionalProperties: false
+    Image:
+      type: object
+      required:
+        - url
+        - width
+        - height
+        - alt
+      properties:
+        url: {type: string, minLength: 1, format: uri, pattern: ^https://}
+        width: {type: integer, minimum: 1}
+        height: {type: integer, minimum: 1}
+        alt: {type: string, minLength: 1}
+      additionalProperties: false
+    Config:
+      type: object
+      required:
+        - revision
+        - serverTime
+        - expiresAt
+        - region
+        - minBuild
+        - categories
+        - channels
+        - genres
+        - features
+      properties:
+        revision: {type: string, minLength: 1, maxLength: 128}
+        serverTime: {type: string, minLength: 1, format: date-time, pattern: Z$}
+        expiresAt: {type: string, minLength: 1, format: date-time, pattern: Z$}
+        region: {type: string, minLength: 1, pattern: '^[A-Z]{2}$'}
+        minBuild: {type: integer, minimum: 1}
+        categories: {type: array, items: {type: object, required: [id, title], properties: {id: {$ref: '#/components/schemas/Id'}, title: {type: string, minLength: 1}}, additionalProperties: false}}
+        channels: {type: array, items: {type: object, required: [id, title], properties: {id: {$ref: '#/components/schemas/Id'}, title: {type: string, minLength: 1}}, additionalProperties: false}}
+        genres: {type: array, items: {type: object, required: [id, title], properties: {id: {$ref: '#/components/schemas/Id'}, title: {type: string, minLength: 1}}, additionalProperties: false}}
+        features: {type: object, required: [wallpapers, articles, music, save, background, feedback], properties: {wallpapers: {type: boolean}, articles: {type: boolean}, music: {type: boolean}, save: {type: boolean}, background: {type: boolean}, feedback: {type: boolean}}, additionalProperties: false}
+      additionalProperties: false
+    Wallpaper:
+      type: object
+      required:
+        - id
+        - title
+        - sourceName
+        - credit
+        - updatedAt
+        - rights
+        - removed
+        - thumb
+        - preview
+        - categoryIds
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        title: {type: string, minLength: 1}
+        sourceName: {type: string, minLength: 1}
+        credit: {type: string, minLength: 1}
+        updatedAt: {type: string, minLength: 1, format: date-time, pattern: Z$}
+        rights: {$ref: '#/components/schemas/Rights'}
+        removed: {type: boolean, enum: [false]}
+        thumb: {$ref: '#/components/schemas/Image'}
+        preview: {$ref: '#/components/schemas/Image'}
+        categoryIds: {type: array, items: {$ref: '#/components/schemas/Id'}}
+      additionalProperties: false
+    Article:
+      type: object
+      required:
+        - id
+        - title
+        - sourceName
+        - credit
+        - updatedAt
+        - rights
+        - removed
+        - summary
+        - canonicalUrl
+        - publishedAt
+        - channelIds
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        title: {type: string, minLength: 1}
+        sourceName: {type: string, minLength: 1}
+        credit: {type: string, minLength: 1}
+        updatedAt: {type: string, minLength: 1, format: date-time, pattern: Z$}
+        rights: {$ref: '#/components/schemas/Rights'}
+        removed: {type: boolean, enum: [false]}
+        summary: {type: [string, 'null'], maxLength: 2000, description: null 或空串隐藏摘要，不抓取原文补齐。}
+        canonicalUrl: {type: string, minLength: 1, format: uri, pattern: ^https://}
+        publishedAt: {type: string, minLength: 1, format: date-time, pattern: Z$}
+        channelIds: {type: array, items: {$ref: '#/components/schemas/Id'}}
+      additionalProperties: false
+    Playlist:
+      type: object
+      required:
+        - id
+        - title
+        - sourceName
+        - credit
+        - updatedAt
+        - rights
+        - removed
+        - cover
+        - trackCount
+        - revision
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        title: {type: string, minLength: 1}
+        sourceName: {type: string, minLength: 1}
+        credit: {type: string, minLength: 1}
+        updatedAt: {type: string, minLength: 1, format: date-time, pattern: Z$}
+        rights: {$ref: '#/components/schemas/Rights'}
+        removed: {type: boolean, enum: [false]}
+        cover: {$ref: '#/components/schemas/Image'}
+        trackCount: {type: integer, minimum: 0}
+        revision: {type: string, minLength: 1, maxLength: 128}
+      additionalProperties: false
+    Track:
+      type: object
+      required:
+        - id
+        - title
+        - sourceName
+        - credit
+        - updatedAt
+        - rights
+        - removed
+        - artist
+        - durationMs
+        - artwork
+        - playable
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        title: {type: string, minLength: 1}
+        sourceName: {type: string, minLength: 1}
+        credit: {type: string, minLength: 1}
+        updatedAt: {type: string, minLength: 1, format: date-time, pattern: Z$}
+        rights: {$ref: '#/components/schemas/Rights'}
+        removed: {type: boolean, enum: [false]}
+        artist: {type: string, minLength: 1}
+        durationMs: {type: integer, minimum: 1}
+        artwork: {$ref: '#/components/schemas/Image'}
+        playable: {type: boolean}
+      additionalProperties: false
+    Issue:
+      type: object
+      required:
+        - operationId
+        - region
+      properties:
+        operationId: {type: string, minLength: 1, format: uuid}
+        region: {type: string, minLength: 1, pattern: '^[A-Z]{2}$'}
+      additionalProperties: false
+    Download:
+      type: object
+      required:
+        - id
+        - rights
+        - url
+        - expiresAt
+        - mime
+        - maxBytes
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        rights: {$ref: '#/components/schemas/Rights'}
+        url: {type: string, minLength: 1, format: uri, pattern: ^https://}
+        expiresAt: {type: string, minLength: 1, format: date-time, pattern: Z$}
+        mime: {type: string, enum: [image/jpeg, image/png, image/webp]}
+        maxBytes: {type: integer, minimum: 1, maximum: 26214400}
+      additionalProperties: false
+    Playback:
+      type: object
+      required:
+        - id
+        - rights
+        - url
+        - expiresAt
+        - allowBackground
+        - durationMs
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        rights: {$ref: '#/components/schemas/Rights'}
+        url: {type: string, minLength: 1, format: uri, pattern: ^https://}
+        expiresAt: {type: string, minLength: 1, format: date-time, pattern: Z$}
+        allowBackground: {type: boolean}
+        durationMs: {type: integer, minimum: 1}
+      additionalProperties: false
+    Batch:
+      type: object
+      required:
+        - region
+        - items
+      properties:
+        region: {type: string, minLength: 1, pattern: '^[A-Z]{2}$'}
+        items: {type: array, items: {type: object, required: [kind, id], properties: {kind: {type: string, enum: [photos, articles, tracks, playlists]}, id: {$ref: '#/components/schemas/Id'}}, additionalProperties: false}, minItems: 1, maxItems: 50, uniqueItems: true}
+      additionalProperties: false
+    Results:
+      type: object
+      required:
+        - items
+      properties:
+        items: {type: array, items: {type: object, required: [kind, id, status, rights], properties: {kind: {type: string, enum: [photos, articles, tracks, playlists]}, id: {$ref: '#/components/schemas/Id'}, status: {type: string, enum: [available, restricted, removed, unknown]}, rights: {$ref: '#/components/schemas/Rights'}}, additionalProperties: false}, minItems: 1, maxItems: 50}
+      additionalProperties: false
+    Feedback:
+      type: object
+      required:
+        - body
+      properties:
+        body: {type: string, minLength: 10, maxLength: 500, pattern: \S}
+        email: {type: string, minLength: 1, format: email, maxLength: 254}
+        versionInfo: {type: object, required: [consent, version, build, platform], properties: {consent: {type: boolean, enum: [true]}, version: {type: string, minLength: 1}, build: {type: integer, minimum: 1}, platform: {type: string, enum: [ios, android]}}, additionalProperties: false}
+      additionalProperties: false
+    Ticket:
+      type: object
+      required:
+        - ticketId
+      properties:
+        ticketId: {$ref: '#/components/schemas/Id'}
+      additionalProperties: false
+    Error:
+      type: object
+      required:
+        - code
+        - requestId
+        - retryable
+        - retryAfter
+      properties:
+        code: {type: string, minLength: 1, pattern: '^[A-Z][A-Z0-9_]*$'}
+        requestId: {type: string, minLength: 1}
+        retryable: {type: boolean}
+        retryAfter: {type: [integer, 'null'], minimum: 0, description: 等待秒数，无指示为 null。429 必须为整数并等于 Retry-After。}
+      additionalProperties: false
+    WallpaperPage:
+      type: object
+      required:
+        - items
+        - nextCursor
+        - revision
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Wallpaper'}, maxItems: 50}
+        nextCursor: {type: [string, 'null'], minLength: 1}
+        revision: {type: string, minLength: 1, maxLength: 128}
+      additionalProperties: false
+    ArticlePage:
+      type: object
+      required:
+        - items
+        - nextCursor
+        - revision
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Article'}, maxItems: 50}
+        nextCursor: {type: [string, 'null'], minLength: 1}
+        revision: {type: string, minLength: 1, maxLength: 128}
+      additionalProperties: false
+    PlaylistPage:
+      type: object
+      required:
+        - items
+        - nextCursor
+        - revision
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Playlist'}, maxItems: 50}
+        nextCursor: {type: [string, 'null'], minLength: 1}
+        revision: {type: string, minLength: 1, maxLength: 128}
+      additionalProperties: false
+    TrackPage:
+      type: object
+      required:
+        - items
+        - nextCursor
+        - revision
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Track'}, maxItems: 50}
+        nextCursor: {type: [string, 'null'], minLength: 1}
+        revision: {type: string, minLength: 1, maxLength: 128}
+      additionalProperties: false
+  responses:
+    E400:
+      description: INVALID_INPUT / INVALID_CURSOR
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    E403:
+      description: RIGHTS_DENIED
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    E404:
+      description: NOT_FOUND
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    E409:
+      description: REVISION_CHANGED / KEY_CONFLICT
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    E410:
+      description: REMOVED
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    E429:
+      description: RATE_LIMITED
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+      headers:
+        Retry-After: {required: true, schema: {type: integer, minimum: 0}, description: 秒}
+    E503:
+      description: TEMPORARY_FAILURE
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}
+    Other:
+      description: 其他 HTTP 错误
+      content:
+        application/json: {schema: {$ref: '#/components/schemas/Error'}}

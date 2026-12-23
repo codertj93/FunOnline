@@ -1,0 +1,13 @@
+# @jett93/funonline | 0584c89e-ec73-4011-b710-db4ac107f604
+name: FunOnline development
+jobs:
+  android_development:
+    type: build
+    params:
+      platform: android
+      profile: development
+  ios_simulator:
+    type: build
+    params:
+      platform: ios
+      profile: development-simulator

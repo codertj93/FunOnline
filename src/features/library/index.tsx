@@ -1,0 +1,405 @@
+/**
+ * 「我的」本机画报架与设置页面集合（P1 本机收藏 · P2 存储管理与隐私）
+ *
+ * 视觉与交互设计：
+ * - 以分组编辑卡片（Card）区分「本机收藏」与「设置」，克制留白、层次清晰；
+ * - 收藏移除统一通过全局 5 秒倒计时撤销 Toast（tone: 'undo'）恢复，消除冗余底部占位条；
+ * - 清理图片缓存与清空搜索记录均走自定义底部确认弹框，零系统 Alert.alert。
+ */
+import { useState } from 'react'
+import { View, Text } from 'react-native'
+import { router, useLocalSearchParams } from 'expo-router'
+import { Image } from 'expo-image'
+import {
+  Filter,
+  Landscape,
+  Journal,
+  MusicNotes,
+  ChevronRight,
+  Storage as StorageIcon,
+  Feedback,
+  Privacy as PrivacyIcon,
+  Trash,
+  Heart,
+} from '@/ui/icons'
+import { art, articles, photos, tracks } from '@/data/catalog'
+import {
+  useLibrary,
+  favorite,
+  restore,
+  type Kind,
+  type Entry,
+} from '@/data/library'
+import { play } from '@/platform/player'
+import {
+  s,
+  c,
+  Picture,
+  Page,
+  Head,
+  Button,
+  Icon,
+  Tap,
+  Empty,
+  Segments,
+  Card,
+  Badge,
+} from '@/ui'
+import { Feed } from '@/ui/Feed'
+import { dialog, toast } from '@/ui/Overlay'
+import { Sleeve } from '@/ui/Record'
+import { w } from '@/ui/words'
+import { useScenario } from '../Scenarios'
+import { back, clearHistory } from './shared'
+
+const kinds: Kind[] = ['photos', 'articles', 'tracks']
+
+/** 「我的」主页面（/library） */
+export function Library() {
+  const { favorites, failed } = useLibrary()
+  const settings = [
+    { icon: StorageIcon, title: w.storage, path: '/library/storage' as const },
+    { icon: Feedback, title: w.feedback, path: '/library/feedback' as const },
+    { icon: PrivacyIcon, title: w.privacy, path: '/library/privacy' as const },
+    { icon: Filter, title: w.demo, path: '/library/scenarios' as const },
+  ]
+
+  return (
+    <Page>
+      <Head title={w.tabs[3]} eyebrow={w.eyebrowLibrary} />
+      <View style={{ gap: 10 }}>
+        <Text style={s.section}>{w.shelf}</Text>
+        <Card>
+          {kinds.map((kind, i) => {
+            const entries = favorites.filter((x) => x.kind === kind)
+            const source = { photos, articles, tracks }[kind]
+            const recent = source.find((t) => t.id === entries[0]?.id)
+            const Glyph = [Landscape, Journal, MusicNotes][i]
+            const title = w.categories[i]
+            return (
+              <Tap
+                key={kind}
+                label={`${title} ${entries.length}`}
+                onPress={() =>
+                  router.push({
+                    pathname: '/library/favorites',
+                    params: { kind },
+                  })
+                }
+                style={[
+                  s.row,
+                  i < kinds.length - 1 && s.rule,
+                  { gap: 14, paddingHorizontal: 16, paddingVertical: 14 },
+                ]}
+              >
+                <View
+                  style={{
+                    width: 52,
+                    height: 52,
+                    borderRadius: 12,
+                    borderCurve: 'continuous',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: c.soft,
+                    overflow: 'hidden',
+                  }}
+                >
+                  {recent ? (
+                    kind === 'tracks' ? (
+                      <Sleeve id={recent.id} src={art[recent.pic]} />
+                    ) : (
+                      <Picture src={art[recent.pic]} radius={12} />
+                    )
+                  ) : (
+                    <Glyph color={c.green} size={23} strokeWidth={1.7} />
+                  )}
+                </View>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={s.label}>{title}</Text>
+                  <Text numberOfLines={1} style={s.caption}>
+                    {entries.length > 0
+                      ? (recent?.title ?? w.missing)
+                      : w.none}
+                  </Text>
+                </View>
+                {entries.length > 0 ? (
+                  <Badge text={String(entries.length)} />
+                ) : null}
+                <ChevronRight size={17} color={c.muted} />
+              </Tap>
+            )
+          })}
+        </Card>
+      </View>
+
+      {!favorites.length && !failed ? (
+        <Text style={s.caption}>{w.keep}</Text>
+      ) : null}
+
+      {failed ? (
+        <Card style={{ padding: 16, gap: 12, backgroundColor: c.soft }}>
+          <Text style={s.body}>{w.dbError}</Text>
+          <Button label={w.retry} onPress={restore} />
+        </Card>
+      ) : null}
+
+      <View style={{ gap: 10 }}>
+        <Text style={s.section}>{w.support}</Text>
+        <Card>
+          {settings.map((item, i) => (
+            <Tap
+              label={item.title}
+              key={item.path}
+              style={[
+                s.row,
+                i < settings.length - 1 && s.rule,
+                { gap: 14, minHeight: 58, paddingHorizontal: 16 },
+              ]}
+              onPress={() => router.push(item.path)}
+            >
+              <View
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  borderCurve: 'continuous',
+                  backgroundColor: c.soft,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <item.icon size={19} color={c.green} />
+              </View>
+              <Text style={[s.body, { flex: 1, fontWeight: '500' }]}>
+                {item.title}
+              </Text>
+              <ChevronRight size={18} color={c.muted} />
+            </Tap>
+          ))}
+        </Card>
+      </View>
+
+      {favorites.length > 0 ? <Text style={s.caption}>{w.local}</Text> : null}
+      <Text style={[s.caption, { textAlign: 'center', paddingTop: 4 }]}>
+        {w.sample}
+      </Text>
+    </Page>
+  )
+}
+
+/** 分组本机收藏详情页（/library/favorites）：移除后触发全局 5 秒倒计时撤销 Toast */
+export function Favorites() {
+  const mode = useScenario()
+  const param = useLocalSearchParams<{ kind: string }>()
+  const [index, set] = useState(
+    Math.max(
+      0,
+      kinds.findIndex((k) => k === param.kind),
+    ),
+  )
+
+  const entries = useLibrary().favorites.filter((x) => x.kind === kinds[index])
+  const ids = entries.map((e) => e.id)
+
+  function removeWithUndo(entry: Entry) {
+    if (!favorite(entry, false)) {
+      toast.show({ title: w.writeError, tone: 'error' })
+      return
+    }
+    toast.show({
+      title: w.removed,
+      tone: 'undo',
+      actionLabel: w.undo,
+      duration: 5000,
+      onAction: () => {
+        if (!favorite(entry, true)) {
+          toast.show({ title: w.writeError, tone: 'error' })
+        }
+      },
+    })
+  }
+
+  function open({ kind, id }: Entry) {
+    if (kind === 'photos')
+      router.push({
+        pathname: '/photo/[id]',
+        params: { id, ids: ids.join(',') },
+      })
+    if (kind === 'articles')
+      router.push({ pathname: '/library/article/[id]', params: { id } })
+    if (kind === 'tracks') {
+      play(ids, ids.indexOf(id))
+      router.push('/player')
+    }
+  }
+
+  return (
+    <Feed<Entry>
+      items={entries}
+      gap={12}
+      keyOf={(e) => `${e.kind}:${e.id}`}
+      render={(e) => {
+        const t =
+          mode === 'withdrawn' &&
+          e.kind === 'articles' &&
+          e.id === articles[0].id
+            ? undefined
+            : { photos, articles, tracks }[e.kind].find((x) => x.id === e.id)
+        return (
+          <Card>
+            <View
+              style={[
+                s.row,
+                { paddingHorizontal: 14, paddingVertical: 12, gap: 12 },
+              ]}
+            >
+              <Tap
+                label={t?.title ?? w.missing}
+                disabled={!t}
+                onPress={() => open(e)}
+                style={[s.row, { flex: 1, minHeight: 48, gap: 12 }]}
+              >
+                {t ? (
+                  <View style={{ width: 64 }}>
+                    {e.kind === 'tracks' ? (
+                      <Sleeve id={t.id} src={art[t.pic]} />
+                    ) : (
+                      <Picture src={art[t.pic]} radius={10} />
+                    )}
+                  </View>
+                ) : null}
+                <Text style={[s.label, { flex: 1 }]}>
+                  {t?.title ?? w.missing}
+                </Text>
+              </Tap>
+              <Icon
+                label={w.remove}
+                icon={Trash}
+                color={c.muted}
+                onPress={() => removeWithUndo(e)}
+              />
+            </View>
+          </Card>
+        )
+      }}
+    >
+      <Head title={w.favorite} back={back} />
+      <Segments items={w.kinds} active={index} select={set} />
+      {!entries.length ? (
+        <Empty
+          icon={Heart}
+          title={w.none}
+          body={w.keep}
+          action={
+            <Button
+              soft
+              label={w.explore}
+              onPress={() => router.navigate(['/', '/news', '/music'][index])}
+            />
+          }
+        />
+      ) : null}
+    </Feed>
+  )
+}
+
+/** 存储管理页（/library/storage） */
+export function Storage() {
+  const [busy, set] = useState(false)
+  const { favorites, history, read } = useLibrary()
+
+  async function clearCache() {
+    const confirmed = await dialog.confirm({
+      title: w.cache,
+      message: w.cacheInfo,
+      confirmLabel: w.clear,
+      cancelLabel: w.cancel,
+      destructive: true,
+    })
+    if (!confirmed) return
+    set(true)
+    try {
+      const ok = await Image.clearDiskCache()
+      toast.show({
+        title: ok ? w.cleaned : w.clearFail,
+        tone: ok ? 'success' : 'error',
+      })
+    } catch {
+      toast.show({ title: w.clearFail, tone: 'error' })
+    } finally {
+      set(false)
+    }
+  }
+
+  return (
+    <Page>
+      <Head title={w.storage} back={back} />
+      <Card style={{ padding: 18, gap: 14 }}>
+        <Text style={s.label}>{w.localSummary}</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+          {[
+            { label: w.favoritesCount, value: favorites.length },
+            { label: w.historyCount, value: history.length },
+            { label: w.readCount, value: read.length },
+          ].map((metric) => (
+            <View
+              key={metric.label}
+              style={{
+                flex: 1,
+                minWidth: 92,
+                paddingVertical: 12,
+                paddingHorizontal: 10,
+                borderRadius: 12,
+                borderCurve: 'continuous',
+                backgroundColor: c.paper,
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <Text style={[s.title, { color: c.green }]}>{metric.value}</Text>
+              <Text style={s.caption}>{metric.label}</Text>
+            </View>
+          ))}
+        </View>
+      </Card>
+      <Text style={s.body}>{w.cacheInfo}</Text>
+      <Button
+        loading={busy}
+        disabled={busy}
+        label={w.cache}
+        onPress={() => void clearCache()}
+      />
+      <Button
+        soft
+        label={w.clearHistory}
+        onPress={() => {
+          if (!history.length) {
+            toast.show({ title: w.historyAlreadyEmpty, tone: 'info' })
+          } else {
+            void clearHistory()
+          }
+        }}
+      />
+    </Page>
+  )
+}
+
+/** 隐私与数据说明页（/library/privacy） */
+export function Privacy() {
+  return (
+    <Page>
+      <Head title={w.privacy} back={back} />
+      <Card style={{ padding: 18, gap: 8, backgroundColor: c.soft }}>
+        <View style={s.spread}>
+          <Text style={s.label}>{w.telemetryLabel}</Text>
+          <Badge text="OFF" tone="dark" />
+        </View>
+        <Text style={[s.note, { color: c.green }]}>{w.telemetryStatus}</Text>
+      </Card>
+      <Card style={{ padding: 18, gap: 14 }}>
+        <Text style={s.body}>{w.local}</Text>
+        <Text style={s.body}>{w.privacyText}</Text>
+      </Card>
+    </Page>
+  )
+}
