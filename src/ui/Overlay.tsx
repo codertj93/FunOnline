@@ -11,6 +11,8 @@ import { useEffect, useSyncExternalStore } from 'react'
 import {
   AccessibilityInfo,
   BackHandler,
+  ScrollView,
+  Keyboard,
   Pressable,
   StyleSheet,
   Text,
@@ -24,6 +26,8 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated'
+import { usePathname } from 'expo-router'
+import { usePane } from './Window'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Check, Close, Retry } from './icons'
 import { useFloatingClearance } from './Glass'
@@ -137,7 +141,12 @@ function subscribeDialog(fn: () => void) {
 }
 
 function ToastView({ item }: { item: NonNullable<ToastState> }) {
-  const floatingBottom = useFloatingClearance(true)
+  const route = usePathname()
+  const modal = route.startsWith('/photo/') || route === '/player' || route === '/queue'
+  const pane = usePane(modal)
+  const insets = useSafeAreaInsets()
+  const dock = useFloatingClearance(true)
+  const floatingBottom = modal ? insets.bottom + 16 : dock
   const translateY = useSharedValue(26)
   const opacity = useSharedValue(0)
   const scale = useSharedValue(0.96)
@@ -188,7 +197,8 @@ function ToastView({ item }: { item: NonNullable<ToastState> }) {
         {
           justifyContent: 'flex-end',
           alignItems: 'center',
-          paddingHorizontal: 18,
+          paddingLeft: pane.left + insets.left + 18,
+          paddingRight: insets.right + 18,
           paddingBottom: floatingBottom,
           zIndex: 40,
         },
@@ -320,10 +330,12 @@ function ToastView({ item }: { item: NonNullable<ToastState> }) {
 
 function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
   const insets = useSafeAreaInsets()
+  const pane = usePane(true)
   const backdrop = useSharedValue(0)
   const translateY = useSharedValue(180)
 
   useEffect(() => {
+    Keyboard.dismiss()
     backdrop.set(withTiming(1, { duration: 200 }))
     translateY.set(
       withSpring(0, {
@@ -369,25 +381,28 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
           style={StyleSheet.absoluteFill}
         />
       </Animated.View>
+      <View pointerEvents="box-none" style={[pane.frame, {flex: 1, justifyContent: 'flex-end', paddingHorizontal: Math.max(insets.left, insets.right)}]}>
       <Animated.View
         style={[
           {
             width: '100%',
+            maxHeight: Math.max(100, pane.height - insets.top - 12),
             maxWidth: 480,
             alignSelf: 'center',
             backgroundColor: '#FAF8F2',
             borderTopLeftRadius: 24,
             borderTopRightRadius: 24,
             borderCurve: 'continuous',
-            paddingHorizontal: 22,
-            paddingTop: 12,
-            paddingBottom: Math.max(24, insets.bottom + 16),
-            gap: 16,
+
             boxShadow: '0 -8px 32px rgba(8, 22, 17, 0.18)',
           },
           sheetStyle,
         ]}
       >
+        <ScrollView
+          bounces={false}
+          contentContainerStyle={{paddingHorizontal: 22, paddingTop: 12, paddingBottom: Math.max(24, insets.bottom + 16), gap: 16}}
+        >
         <View
           style={{
             width: 38,
@@ -465,7 +480,9 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
             </Text>
           </SpringPressable>
         </View>
+        </ScrollView>
       </Animated.View>
+      </View>
     </View>
   )
 }

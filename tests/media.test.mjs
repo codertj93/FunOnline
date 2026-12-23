@@ -4,13 +4,26 @@ import { registerHooks } from 'node:module'
 
 const tracks = ['a', 'b', 'c'].map((id) => ({ id, title: id, file: id }))
 const engines = []
+let audioLoads = 0
 let rejectSource
 let onState
 let snapshot,
   grants = 0,
   permit = false,
   writes = 0
+const staged = []
+let embedded
 const adapters = {
+  'expo-file-system/legacy': {
+    cacheDirectory:'file:///cache/',
+    copyAsync: async ({from, to}) => {
+      staged.push(to)
+      if (from === 'broken') throw Error('full')
+    },
+    deleteAsync: async uri => {
+      assert.equal(uri, staged.pop())
+    },
+  },
   'expo-audio': {
     setAudioModeAsync: async () => {},
     createAudioPlayer(id) {
@@ -50,14 +63,14 @@ const adapters = {
     Asset: {
       async create(uri) {
         writes++
-        if (uri === 'file:///2.jpg') throw Error('storage')
+        if (embedded === 'rejected' || uri === 'file:///2.jpg') throw Error('storage')
       },
     },
   },
   'expo-asset': {
     Asset: {
       fromModule: (id) => ({
-        downloadAsync: async () => ({ localUri: 'file:///' + id + '.jpg' }),
+        downloadAsync: async () => ({ localUri: embedded ?? 'file:///' + id + '.jpg', type:'jpg' }),
       }),
     },
   },
@@ -93,6 +106,8 @@ const adapters = {
 globalThis.mediaMocks = adapters
 registerHooks({
   resolve(name, context, next) {
+    if (name === '@/platform/diagnostics')
+      return { shortCircuit: true, url: new URL('../src/platform/diagnostics.ts', import.meta.url).href }
     if (name === '@/data/scenarios')
       return {
         shortCircuit: true,
@@ -103,6 +118,7 @@ registerHooks({
         shortCircuit: true,
         url: new URL('../src/data/rules.ts', import.meta.url).href,
       }
+    if (name === 'expo-audio') audioLoads++
     if (Object.hasOwn(adapters, name)) {
       const code =
         'export const {' +
@@ -122,6 +138,10 @@ const { save } = await import('../src/platform/save.ts')
 const { play, useSession, step, mountPlayer, seek } = await import(
   '../src/platform/player.ts'
 )
+test('T07 · 冷启只恢复播放快照，不加载音频引擎', () => {
+  assert.equal(audioLoads, 0)
+  assert.equal(useSession.getState().playing, false)
+})
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 test('W3 · save requires rights, permission, unique task and real receipt', async () => {
   assert.equal(await save(0, false), 'restricted')
@@ -241,23 +261,73 @@ test('T07 · reject duplicate ids in a persisted queue', async () => {
   assert.deepEqual(m.useSession.getState().ids, [])
 })
 
-test('T07 · every unavailable source is tried once, even in repeat-one', async () => {
+for (const mode of [0, 1, 2]) test(`T07 · every unavailable source is tried once in mode ${mode}`, async () => {
   const attempts = []
   rejectSource = (id) => {
     attempts.push(id)
     throw Error('unavailable')
   }
-  const m = await import('../src/platform/player.ts?failure')
+  const m = await import(`../src/platform/player.ts?failure${mode}`)
   const release = m.mountPlayer()
   try {
-    m.chooseMode(1)
+    m.chooseMode(mode)
     m.play(['a', 'b', 'c'], 1)
     await tick()
-    assert.deepEqual(attempts, ['b', 'c', 'a'])
+    assert.equal(attempts[0], 'b')
+    assert.deepEqual([...attempts].sort(), ['a', 'b', 'c'])
     assert.equal(m.useSession.getState().failed, true)
     assert.equal(m.useSession.getState().loading, false)
   } finally {
     release()
     rejectSource = undefined
+  }
+})
+
+test('M2 · dismissing mini player stops audio, persists hidden state, and resumes on next play', async () => {
+  const m = await import('../src/platform/player.ts?dismiss')
+  const release = m.mountPlayer()
+  try {
+    m.play(['a', 'b'], 0)
+    await tick()
+    const currentEngine = engines.at(-1)
+    currentEngine.emit({ currentTime: 12, duration: 36, playing: true, isLoaded: true })
+    assert.equal(m.useSession.getState().dismissed, false)
+    assert.equal(m.useSession.getState().playing, true)
+
+    m.dismiss()
+    assert.equal(currentEngine.playing, false)
+    assert.equal(currentEngine.released, true)
+    assert.equal(m.useSession.getState().playing, false)
+    assert.equal(m.useSession.getState().dismissed, true)
+
+    const reopened = await import('../src/platform/player.ts?dismiss-restored')
+    assert.equal(reopened.useSession.getState().dismissed, true)
+    assert.equal(reopened.useSession.getState().playing, false)
+
+    m.play(['a', 'b'], 0)
+    await tick()
+    assert.equal(m.useSession.getState().dismissed, false)
+  } finally {
+    release()
+  }
+})
+
+test('T03 · 打包图片只允许合法资源名，复制或系统写入失败仍清理', async () => {
+  const platform = adapters['react-native'].Platform
+  const previous = {...platform}
+  Object.assign(platform, {OS:'android',Version:34})
+  try {
+    const start = writes
+    embedded = 'assets_mock_images_0'
+    assert.equal(await save(31,true),'saved')
+    assert.equal(writes,start+1)
+    for (embedded of ['../unsafe', 'broken', 'rejected']) {
+      assert.equal(await save(32,true),'saveError')
+      assert.deepEqual(staged,[])
+    }
+    assert.equal(writes,start+2)
+  } finally {
+    embedded = undefined
+    Object.assign(platform, previous)
   }
 })

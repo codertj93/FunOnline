@@ -8,6 +8,7 @@ export const cases = ['normal','loading','offline','empty','error','limited','wi
 export type Scenario=typeof cases[number]
 let active:Scenario='normal'
 const listeners=new Set<()=>void>()
+let pendingLoad:ReturnType<typeof setTimeout>|undefined
 let timer:ReturnType<typeof setTimeout>|undefined
 export const scenario=()=>active
 export function subscribeScenario(fn:()=>void){
@@ -16,9 +17,19 @@ export function subscribeScenario(fn:()=>void){
 }
 export function selectScenario(value:Scenario){
   clearTimeout(timer)
+  clearTimeout(pendingLoad)
+  // 短于阈值的刷新保留旧列表，切换场景时必须同时取消展示与恢复计时器。
+  if(value==='loading'){
+    pendingLoad=setTimeout(()=>{
+      active=value
+      for(const fn of listeners)fn()
+    },200)
+    timer=setTimeout(()=>selectScenario('normal'),4500)
+    return
+  }
   active=value
   for(const fn of listeners)fn()
-  if(value==='loading'||value==='limited')timer=setTimeout(()=>selectScenario('normal'),value==='loading'?4500:10000)
+  if(value==='limited')timer=setTimeout(()=>selectScenario('normal'),10000)
 }
 export function noFeed(value:Scenario){
   return value==='loading'||value==='empty'||value==='error'||value==='limited'

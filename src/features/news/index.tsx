@@ -7,13 +7,13 @@
  *   并保留可见上一篇/下一篇按钮满足读屏与单手操作；
  * - 外跳原文严格经由 allowedURL HTTPS 白名单校验，无摘要授权时展示明确提示与原文入口。
  */
+import { usePane } from '@/ui/Window'
 import { useState, useEffect, useCallback } from 'react'
 import {
   Linking,
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, {
@@ -63,7 +63,7 @@ export function News() {
   const items = (noFeed(mode) ? [] : (q.data ?? [])).filter(
     (x) => !channel || x.channel === w.channels[channel],
   )
-  const { fontScale, width } = useWindowDimensions()
+  const { fontScale, usable: width } = usePane()
 
   const open = (id: string) =>
     router.push({
@@ -78,7 +78,7 @@ export function News() {
       gap={14}
       render={(item, i) => {
         const lead = i === 0
-        const stacked = fontScale >= 1.4
+        const stacked = fontScale >= 1.4 || width < 360
         const seen = read.includes(item.id)
         if (lead) {
           return (
@@ -104,9 +104,7 @@ export function News() {
                       seen && { color: c.muted },
                     ]}
                   >
-                    {width < 600 && item.title.includes('，')
-                      ? item.title.replace('，', '，\n')
-                      : item.title}
+                    {item.title}
                   </Text>
                   <Text
                     numberOfLines={3}
@@ -252,7 +250,7 @@ export function Article() {
     (x) => !Number(channel) || x.channel === w.channels[Number(channel)],
   )
   const [index, set] = useState(() => items.findIndex((x) => x.id === id))
-  const { width } = useWindowDimensions()
+  const { usable: width } = usePane()
   const mode = useScenario()
   const item = items[index]
   const removed = mode === 'withdrawn' && item?.id === articles[0].id

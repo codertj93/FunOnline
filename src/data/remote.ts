@@ -1,3 +1,4 @@
+/** 目录读取只重试暂时性错误。用户离开页面后立即撤销请求和退避等待。 */
 import { routes, type Models } from './contract.ts'
 import { matches } from './validate.ts'
 
@@ -38,6 +39,32 @@ export function combine<T extends {id:string}>(pages:Page<T>[]){
  }
  return [...items.values()]
 }
+/** 在退避期间响应切栏取消，定时结束和主动取消均释放监听。 */
+function waitForRetry(delay: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Error('CANCELLED'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', cancel)
+      resolve()
+    }, delay)
+    function cancel() {
+      clearTimeout(timer)
+      reject(Error('CANCELLED'))
+    }
+    signal?.addEventListener('abort', cancel, { once: true })
+  })
+}
+
+/**
+ * 创建与单一 HTTPS 源绑定的契约客户端。
+ * @param origin 受信任的网关源，不接受路径或凭据。
+ * @param transport 可注入离线样本传输层。
+ * @returns 校验成功状态码、响应结构和资源标识的请求函数。
+ * @throws 非法源、取消、协议不符及重试耗尽时抛出。
+ */
 export function client(origin:string,transport:typeof fetch=fetch){
  const base=new URL(origin)
  if(base.protocol!=='https:'||base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw Error('INVALID_ORIGIN')
@@ -80,7 +107,7 @@ export function client(origin:string,transport:typeof fetch=fetch){
     const retry=error instanceof GatewayError?error.status>=500&&error.retryable&&error.retryAfter===null:controller.signal.aborted||error instanceof TypeError
     if(!read||attempt>=2||!retry)throw error
    }finally{clearTimeout(timeout);opts.signal?.removeEventListener('abort',stop)}
-   await new Promise(resolve=>setTimeout(resolve,500*2**attempt+Math.random()*150))
+   await waitForRetry(500*2**attempt+Math.random()*150, opts.signal)
   }
  }
 }

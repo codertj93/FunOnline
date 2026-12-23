@@ -116,6 +116,7 @@ function load() {
   }
 }
 type SessionRow = {
+  hidden: string | null
   queue_ids: string
   current_index: number
   position_ms: number
@@ -124,7 +125,7 @@ type SessionRow = {
 export function value(key: 'session' | 'read') {
   if (key === 'session') {
     const row = db?.getFirstSync<SessionRow>(
-      "SELECT * FROM player_snapshot WHERE singleton=1 AND revision='sample-v1'",
+      "SELECT *, (SELECT value FROM preferences WHERE key='miniHidden') AS hidden FROM player_snapshot WHERE singleton=1 AND revision='sample-v1'",
     )
     if (!row) return
     const ids: unknown = JSON.parse(row.queue_ids)
@@ -134,6 +135,7 @@ export function value(key: 'session' | 'read') {
       index: row.current_index,
       position: row.position_ms / 1000,
       mode: row.mode,
+      ...(row.hidden === 'true' ? { dismissed: true } : {}),
     })
   }
   return db?.getFirstSync<{ value: string }>(
@@ -141,27 +143,38 @@ export function value(key: 'session' | 'read') {
     key,
   )?.value
 }
+/**
+ * 播放队列与迷你条可见性必须同时提交，避免中断后恢复到两个不同的会话。
+ * @param key 仅允许已读记录或播放会话。
+ * @param data 经过序列化的本机状态。
+ * @throws 输入损坏、数据库不可写或事务提交失败时抛出。
+ */
 export function persist(key: 'read' | 'session', data: string) {
+  const d = db
+  if (!d) throw Error('DATABASE_UNAVAILABLE')
   if (key === 'session') {
-    const { ids, index, position, mode } = JSON.parse(data)
-    if (
-      !Array.isArray(ids) ||
-      !ids.every(validId) ||
-      !Number.isFinite(position)
-    )
+    const state: unknown = JSON.parse(data)
+    if (!state || typeof state !== 'object' || !('ids' in state) ||
+        !('index' in state) || !('position' in state) || !('mode' in state))
       throw Error('session')
-    if (!ids.length) {
-      db?.runSync('DELETE FROM player_snapshot')
-      return
-    }
-    db?.runSync(
-      "INSERT OR REPLACE INTO player_snapshot VALUES(1,?,?,?,?, 'sample-v1',?)",
-      JSON.stringify(ids),
-      index,
-      Math.round(position * 1000),
-      mode,
-      Date.now(),
-    )
+    const { ids, index, position, mode } = state
+    const hidden = 'dismissed' in state ? state.dismissed : false
+    if (!Array.isArray(ids) || !ids.every(validId) || new Set(ids).size !== ids.length ||
+        typeof hidden !== 'boolean' || typeof position !== 'number' || position < 0 ||
+        !Number.isSafeInteger(Math.round(position * 1000)) ||
+        typeof mode !== 'number' || ![0, 1, 2].includes(mode) ||
+        typeof index !== 'number' || !Number.isInteger(index) ||
+        index < 0 || index >= Math.max(1, ids.length)) throw Error('session')
+    d.withTransactionSync(() => {
+      const now = Date.now()
+      if (ids.length) {
+        d.runSync("INSERT OR REPLACE INTO player_snapshot VALUES(1,?,?,?,?, 'sample-v1',?)",
+          JSON.stringify(ids), index, Math.round(position * 1000), mode, now)
+      } else d.runSync('DELETE FROM player_snapshot')
+      if (ids.length && hidden)
+        d.runSync("INSERT OR REPLACE INTO preferences VALUES('miniHidden','true',?)", now)
+      else d.runSync("DELETE FROM preferences WHERE key='miniHidden'")
+    })
     return
   }
   db?.runSync(

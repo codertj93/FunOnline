@@ -64,3 +64,8 @@ news.plist
 private/
 real-feedback/
 device-dumps/
+
+# 本地 Expo 模块保留原生源码，排除嵌套 Gradle 编译产物
+/modules/*/android/build/
+/modules/*/android/.gradle/
+/modules/*/android/.cxx/

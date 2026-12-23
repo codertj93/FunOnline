@@ -1,0 +1,28 @@
+name: 缺陷报告
+description: 记录可复现的启动、显示、播放或本机数据问题
+title: "[缺陷] "
+body:
+  - type: markdown
+    attributes:
+      value: 这是公开仓库。请使用合成内容，移除账号、搜索词、反馈正文、私有链接和凭据。请勿上传数据库、归档或完整设备日志。
+  - type: input
+    id: environment
+    attributes:
+      label: 测试环境
+      placeholder: 应用版本或提交号、构建类型、设备型号、系统版本
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从哪个栏目进入？如果涉及适配，请说明旋转、折叠、字号及辅助功能设置。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期与实际结果
+      description: 写明出现频率、重启后是否恢复，可附脱敏截图。
+    validations:
+      required: true

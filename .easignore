@@ -75,3 +75,8 @@ device-dumps/
 /gateway/
 /tests/
 /scripts/
+
+# 保留本地模块源码，忽略 Gradle 产物
+/modules/*/android/build/
+/modules/*/android/.gradle/
+/modules/*/android/.cxx/

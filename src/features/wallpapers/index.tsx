@@ -7,13 +7,14 @@
  * - 搜索页提供聚焦态松绿边框、内联清空按钮与自动换行的历史标签胶囊；
  * - 分段切换通过 useScrollAnchor 在双端恢复各自滚动锚点。
  */
-import { useState, useRef, type ReactNode } from 'react'
+import { grid } from '@/ui/adaptive'
+import { usePane } from '@/ui/Window'
+import { useState, useRef, useMemo, type ReactNode } from 'react'
 import {
   View,
   Text,
   TextInput,
   StyleSheet,
-  useWindowDimensions,
   type TextInputInstance,
 } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
@@ -85,12 +86,14 @@ function Gallery({
   refresh?: () => void
   loading?: boolean
 }) {
-  const { width } = useWindowDimensions()
-  const cols = width >= 600 ? 3 : 2
+  const { usable: width, fontScale } = usePane()
+  const cols = grid(width, fontScale)
   const rows = items.slice(skip).filter((_, i) => i % cols === 0)
   return (
     <Feed
       items={rows}
+      initialRows={skip > 0 ? 1 : 3}
+      groupIds={rows.map((_, row) => items.slice(skip + row * cols, skip + (row + 1) * cols).map(x => x.id))}
       anchor={anchor}
       refresh={refresh}
       loading={loading}
@@ -140,13 +143,12 @@ export function Wallpapers() {
   const [index, set] = useState(0)
   const mode = useScenario()
   const anchor = useScrollAnchor(index)
-  const { height, width } = useWindowDimensions()
+  const { height, usable: width } = usePane()
   const query = useCatalog('photos')
-  const items = filtered<(typeof photos)[number]>(
-    noFeed(mode) ? [] : (query.data ?? []),
-    '',
-    '',
-    index === 2,
+  const hidden = noFeed(mode)
+  const items = useMemo(
+    () => hidden ? [] : filtered(query.data ?? [], '', '', index === 2),
+    [query.data, hidden, index],
   )
   const first = items[0]
 
@@ -245,6 +247,7 @@ export function Wallpapers() {
                   ratio={height < 700 || width >= 600 ? 1.32 : 1.04}
                   radius={0}
                   focusY={78}
+                  priority="high"
                 />
                 <View style={{ position: 'absolute', top: 14, left: 14 }}>
                   <Badge text={w.featured} tone="dark" />

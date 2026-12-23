@@ -4,16 +4,17 @@
  * 替代普通 ScrollView 渲染长列表，控制首屏渲染数量与窗口大小，避免百图翻阅内存泄漏；
  * 通过 useScrollAnchor 实现 iOS 与 Android 双端一致的分段滚动位置记忆与恢复。
  */
-import { useCallback, useEffect, useRef, type ReactNode } from 'react'
+import { usePane } from '@/ui/Window'
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import {
   FlatList,
   RefreshControl,
   View,
-  useWindowDimensions,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useScrollToTop } from 'expo-router'
 import { useFloatingClearance } from './Glass'
+import { restoreRow } from './adaptive'
 import { c } from './index'
 
 /** 分段滚动锚点契约：读写仅在 Effect 与 onScroll 回调内发生，满足 React 19 渲染纯度约束 */
@@ -34,6 +35,9 @@ export function useScrollAnchor(key: number): ScrollAnchor {
 }
 
 export type FeedProps<T> = {
+  /** 大图占据首屏时只预挂下一行，避免一次解码多屏图片。 */
+  initialRows?: number
+  groupIds?: string[][]
   items: T[]
   keyOf: (item: T) => string
   render: (item: T, index: number) => ReactNode
@@ -52,6 +56,7 @@ export type FeedProps<T> = {
  */
 export function Feed<T>({
   items,
+  groupIds,
   keyOf,
   render,
   children,
@@ -61,13 +66,47 @@ export function Feed<T>({
   refresh,
   loading = false,
   gap = 16,
+  initialRows = 6,
 }: FeedProps<T>) {
   const ref = useRef<FlatList<T>>(null)
-  const { width } = useWindowDimensions()
+  const { usable: width, frame, fontScale } = usePane(bottom)
   const floatingBottom = useFloatingClearance(true)
   const anchorKey = anchor?.key
   const getAnchor = anchor?.get
 
+  // 记录首个可见作品而非行号。列数变化后同一 ID 可能在新行中间。
+  const point = useRef<{id: string; index: number; fraction: number} | null>(null)
+  const header = useRef(0)
+  const heights = useRef(new Map<number, number>())
+  const current = useRef({items, groupIds, keyOf})
+  const pending = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    current.current = {items, groupIds, keyOf}
+  })
+  useLayoutEffect(() => {
+    point.current = null
+    heights.current.clear()
+  }, [anchorKey])
+  useLayoutEffect(() => {
+    const saved = point.current
+    if (!saved) return
+    const data = current.current
+    const rows = data.groupIds ?? data.items.map(item => [data.keyOf(item)])
+    const index = restoreRow(rows, saved.id, saved.index)
+    if (index < 0) return
+    pending.current = index
+    const task = requestAnimationFrame(() => {
+      ref.current?.scrollToIndex({
+        index, animated: false,
+        viewOffset: -saved.fraction * (heights.current.get(index) ?? 0),
+      })
+      pending.current = null
+    })
+    return () => {
+      cancelAnimationFrame(task)
+      pending.current = null
+    }
+  }, [width, fontScale])
   useScrollToTop(ref)
 
   useEffect(() => {
@@ -81,21 +120,24 @@ export function Feed<T>({
       edges={
         bottom ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']
       }
-      style={{ flex: 1, backgroundColor: c.paper }}
+      style={[frame, { flex: 1, backgroundColor: c.paper }]}
     >
       <FlatList
         ref={ref}
         data={items}
         keyExtractor={keyOf}
+        onScrollToIndexFailed={({index, averageItemLength}) => {
+          ref.current?.scrollToOffset({offset: header.current + index * averageItemLength, animated: false})
+        }}
         renderItem={({ item, index }) => (
-          <View style={{ paddingTop: gap }}>{render(item, index)}</View>
+          <View onLayout={e => heights.current.set(index, e.nativeEvent.layout.height)} style={{ paddingTop: gap }}>{render(item, index)}</View>
         )}
-        ListHeaderComponent={<View style={{ gap: 16 }}>{children}</View>}
+        ListHeaderComponent={<View onLayout={e => { header.current = e.nativeEvent.layout.height + 10 }} style={{ gap: 16 }}>{children}</View>}
         ListFooterComponent={
           footer ? <View style={{ paddingTop: 20 }}>{footer}</View> : undefined
         }
-        initialNumToRender={6}
-        maxToRenderPerBatch={6}
+        initialNumToRender={initialRows}
+        maxToRenderPerBatch={Math.min(6, initialRows + 1)}
         windowSize={5}
         refreshControl={
           refresh ? (
@@ -107,20 +149,31 @@ export function Feed<T>({
             />
           ) : undefined
         }
+        scrollIndicatorInsets={{ bottom: bottom ? 0 : floatingBottom }}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
-        onScroll={
-          anchor
-            ? ({ nativeEvent }) => {
-                anchor.set(anchor.key, Math.max(0, nativeEvent.contentOffset.y))
-              }
-            : undefined
-        }
+        onScroll={({nativeEvent}) => {
+          const y = Math.max(0, nativeEvent.contentOffset.y)
+          if (pending.current !== null) return
+          if (anchor) anchor.set(anchor.key, y)
+          let local = y - header.current
+          point.current = null
+          if (local < 0) return
+          for (let index = 0; index < items.length; index++) {
+            const size = heights.current.get(index)
+            if (!size) break
+            if (local < size) {
+              point.current = {id: keyOf(items[index]), index, fraction: local / size}
+              break
+            }
+            local -= size
+          }
+        }}
         scrollEventThrottle={80}
         contentContainerStyle={{
-          paddingHorizontal: width < 360 ? 16 : 20,
+          paddingHorizontal: width < 360 ? 16 : width >= 600 ? 24 : 20,
           paddingTop: 10,
           paddingBottom: bottom ? 40 : floatingBottom,
           maxWidth: 780,

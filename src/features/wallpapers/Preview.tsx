@@ -7,13 +7,14 @@
  * - 单击显隐顶/底悬浮暗色玻璃控制条，与双击严格互斥；
  * - 保存原图采用自定义底部权限弹框（拒绝时引导去设置）与全局 Toast 回执，收藏与保存互不阻塞。
  */
-import { useState, useRef, useCallback } from 'react'
+import { usePane } from '@/ui/Window'
+import { project } from '@/ui/adaptive'
+import { useLayoutEffect, useState, useRef, useCallback } from 'react'
 import {
   Linking,
   View,
   Text,
   StyleSheet,
-  useWindowDimensions,
 } from 'react-native'
 import { useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
@@ -67,7 +68,7 @@ export default function Preview() {
   const [fit, setFit] = useState(false)
   const [busy, setBusy] = useState(false)
   const [zoomed, setZoomed] = useState(false)
-  const { width, height } = useWindowDimensions()
+  const { width, height, frame, split } = usePane(true)
   const insets = useSafeAreaInsets()
   const saving = useRef(false)
   const item = list[index]
@@ -78,6 +79,22 @@ export default function Preview() {
   const ty = useSharedValue(0)
   const savedTx = useSharedValue(0)
   const savedTy = useSharedValue(0)
+
+  // 视口切换时更新手势基准，避免旧边界把图片推到屏外。
+  const viewport = useRef({width, height})
+  useLayoutEffect(() => {
+    const old = viewport.current
+    if (old.width === width && old.height === height) return
+    viewport.current = {width, height}
+    const zoom = Math.max(1, Math.min(4, savedScale.get()))
+    const x = project(tx.get(), old.width, width, zoom)
+    const y = project(ty.get(), old.height, height, zoom)
+    scale.set(zoom)
+    tx.set(x)
+    ty.set(y)
+    savedTx.set(x)
+    savedTy.set(y)
+  }, [width, height, tx, ty, scale, savedTx, savedTy, savedScale])
 
   /** 重置缩放和平移，换图或切换适配模式时调用避免残留位移 */
   const resetTransform = useCallback(
@@ -269,6 +286,13 @@ export default function Preview() {
   return (
     <View style={{ flex: 1, backgroundColor: c.dark, overflow: 'hidden' }}>
       <StatusBar style="light" />
+      {split ? <Image
+        source={art[item.pic]} accessible={false} contentFit="contain"
+        style={split.axis === 'vertical'
+          ? {position: 'absolute', left: 0, width: split.before, height: '100%'}
+          : {position: 'absolute', top: 0, height: split.before, width: '100%'}}
+      /> : null}
+      <View style={[frame, {flex: 1, overflow: 'hidden'}]}>
       <GestureDetector gesture={gesture}>
         <Animated.View style={[StyleSheet.absoluteFill, animatedStyle]}>
           <Image
@@ -294,8 +318,9 @@ export default function Preview() {
               s.spread,
               {
                 paddingTop: insets.top + 8,
-                paddingHorizontal: 14,
-                paddingBottom: 28,
+                paddingLeft: 14 + insets.left,
+                paddingRight: 14 + insets.right,
+                paddingBottom: height < 480 ? 0 : 28,
               },
             ]}
           >
@@ -345,8 +370,9 @@ export default function Preview() {
           <LinearGradient
             colors={['transparent', 'rgba(8, 22, 17, 0.94)']}
             style={{
-              paddingHorizontal: 18,
-              paddingTop: 48,
+              paddingLeft: 18 + insets.left,
+              paddingRight: 18 + insets.right,
+              paddingTop: height < 480 ? 4 : 48,
               paddingBottom: insets.bottom + 18,
               gap: 14,
             }}
@@ -400,6 +426,7 @@ export default function Preview() {
           </LinearGradient>
         </View>
       )}
+      </View>
     </View>
   )
 }

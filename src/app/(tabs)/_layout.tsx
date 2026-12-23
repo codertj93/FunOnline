@@ -6,6 +6,9 @@
  *   Liquid Glass 下自然流动并产生真实玻璃折射；
  * - 选中态使用 UI 线程弹簧滑动透镜（Reanimated 4）+ 松绿实心自定义矢量图标，不单靠颜色区分（T11）；
  * - 全局唯一迷你播放条（Mini）统一托管于底栏正上方，避免四栈重复挂载与切栏跳动；
+ * - 仅在四个一级首页（壁纸 / 资讯 / 乐库 / 我的）展示紧凑端悬浮底栏与迷你播放条，推入任意子页面时
+ *   同步收起底栏与播放栏并重新上报底部实测高度（对标 iOS hidesBottomBarWhenPushed）；宽屏侧栏（rail）
+ *   与折叠半折（split）保留持久导航锚点；
  * - 呼出软键盘时自动收起悬浮底栏，避免遮挡搜索框与意见反馈输入框。
  */
 import { useEffect, useState } from 'react'
@@ -15,6 +18,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type LayoutChangeEvent,
 } from 'react-native'
@@ -24,7 +28,12 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated'
-import { Tabs } from 'expo-router'
+import { Image } from 'expo-image'
+import { art } from '@/data/catalog'
+import { useSession } from '@/platform/player'
+import { isNestedSubRoute } from '@/ui/adaptive'
+import { usePane, useReportDock } from '@/ui/Window'
+import { Tabs, usePathname, useSegments } from 'expo-router'
 import { Landscape, Journal, MusicNotes, Profile } from '@/ui/icons'
 import { Mini } from '@/features/music'
 import { c } from '@/ui'
@@ -57,10 +66,31 @@ function FloatingTabBar({
   navigateToTab,
   insets,
 }: TabBarProps) {
+  const { rail, split, fontScale, height, left } = usePane()
+  const report = useReportDock()
+  const pathname = usePathname()
+  const segments = useSegments()
+  const hasMini = useSession((st) => st.ids.length > 0 && !st.dismissed)
+  const onRootTab = !isNestedSubRoute(segments, pathname)
+  // 紧凑屏进入二级子页时隐藏底部四栏 TabBar；宽屏侧栏（rail）与半折分区（split）保持持久导航
+  const showNav = onRootTab || rail || Boolean(split)
+  // 进入任意子页面或用户主动关闭播放栏时同步隐藏悬浮迷你播放条
+  const showMini = onRootTab && hasMini
+  const dockEmpty = !split && !showNav && !showMini
+  const noBottomDock = dockEmpty || Boolean(split) || (rail && !showMini)
+  const book = split?.axis === 'vertical'
+  const table = split?.axis === 'horizontal'
+  // 横屏侧栏仅承载导航，Mini 仍在内容区底部。折叠时两者进入独立区域。
+  const barHeight = Math.max(62, Math.ceil(38 + 15 * fontScale))
+  const labels = fontScale <= 2 && (!rail || fontScale <= 1.6)
   const [barWidth, setBarWidth] = useState(0)
   const translateX = useSharedValue(0)
   const count = sections.length
   const slotWidth = barWidth > 0 ? (barWidth - PILL_PAD * 2) / count : 0
+
+  useEffect(() => {
+    if (noBottomDock) report(0)
+  }, [noBottomDock, report])
 
   useEffect(() => {
     if (slotWidth <= 0) return
@@ -73,8 +103,8 @@ function FloatingTabBar({
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const next = e.nativeEvent.layout.width
-    if (next > 0 && Math.abs(next - barWidth) > 0.5) {
-      setBarWidth(next)
+    if (next > 0) {
+      if (Math.abs(next - barWidth) > 0.5) setBarWidth(next)
       translateX.set(state.index * ((next - PILL_PAD * 2) / count))
     }
   }
@@ -84,23 +114,52 @@ function FloatingTabBar({
       ? Math.max(insets.bottom - 4, 12)
       : Math.max(insets.bottom + 4, 12)
 
+  if (dockEmpty) return null
+
   return (
     <View
       pointerEvents="box-none"
       style={{
         position: 'absolute',
         left: 0,
-        right: 0,
-        bottom: 0,
-        paddingBottom: bottomGap,
-        paddingLeft: insets.left,
-        paddingRight: insets.right,
-        gap: 8,
+        right: book ? undefined : 0,
+        width: book ? split.before : undefined,
+        top: 0,
+        bottom: table ? undefined : 0,
+        height: table ? split.before : undefined,
+        justifyContent: 'flex-end',
       }}
     >
-      <Mini />
+      {split ? (
+        <Image
+          accessible={false}
+          pointerEvents="none"
+          source={art[[0, 4, 7, 1][state.index]]}
+          contentFit="cover"
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
       <View
+        pointerEvents="box-none"
+        onLayout={event =>
+          report(noBottomDock ? 0 : event.nativeEvent.layout.height)
+        }
+        key={split ? 'divided' : 'single'}
         style={{
+          paddingLeft: insets.left + (rail ? left : 0),
+          paddingRight: insets.right,
+          paddingBottom: table ? 12 : bottomGap,
+          gap: 8,
+        }}
+      >
+      {showMini ? <Mini /> : null}
+      {showNav ? (
+      <View
+        pointerEvents="box-none"
+        style={rail ? {
+          position: 'absolute', left: insets.left + 10,
+          bottom: (height - insets.top + insets.bottom - 260) / 2, width: 68,
+        } : {
           paddingHorizontal: Platform.OS === 'ios' ? 18 : 16,
           alignItems: 'center',
         }}
@@ -122,14 +181,14 @@ function FloatingTabBar({
           <View
             onLayout={handleLayout}
             style={{
-              flexDirection: 'row',
+              flexDirection: rail ? 'column' : 'row',
               alignItems: 'center',
               padding: PILL_PAD,
-              height: 62,
+              height: rail ? 260 : labels ? barHeight : 62,
             }}
           >
             {/* UI 线程弹簧滑动选中透镜，兼容 iOS 26 液态玻璃与 Android Fabric 圆角 */}
-            {slotWidth > 0 ? (
+            {slotWidth > 0 && !rail ? (
               <Animated.View
                 pointerEvents="none"
                 style={[
@@ -166,7 +225,10 @@ function FloatingTabBar({
                   accessibilityState={{ selected: focused }}
                   style={({ pressed }) => ({
                     flex: 1,
-                    height: '100%',
+                    height: rail ? undefined : '100%',
+                    width: rail ? '100%' : undefined,
+                    backgroundColor: rail && focused ? c.soft : undefined,
+                    borderRadius: 24,
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 2,
@@ -190,8 +252,8 @@ function FloatingTabBar({
                     }
                   }}
                 >
-                  <tab.Glyph size={21} color={color} active={focused} />
-                  <Text
+                  <tab.Glyph size={24} color={color} active={focused} />
+                  {labels ? <Text
                     numberOfLines={1}
                     style={{
                       color,
@@ -201,28 +263,36 @@ function FloatingTabBar({
                     }}
                   >
                     {tab.title}
-                  </Text>
+                  </Text> : null}
                 </Pressable>
               )
             })}
           </View>
         </LiquidSurface>
       </View>
+      ) : null}
+      </View>
     </View>
   )
 }
 
 export default function Navigation() {
-  const [typing, setTyping] = useState(Keyboard.isVisible())
+  const report = useReportDock()
+  const [typing, setTyping] = useState(false)
 
   useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', () => setTyping(true))
+    // 旋转或切换原生模态时可能收到无输入焦点的键盘事件，不能因此永久隐藏导航。
+    const show = Keyboard.addListener('keyboardDidShow', (event) => {
+      if (!TextInput.State.currentlyFocusedInput() || event.endCoordinates.height <= 0) return
+      report(0)
+      setTyping(true)
+    })
     const hide = Keyboard.addListener('keyboardDidHide', () => setTyping(false))
     return () => {
       show.remove()
       hide.remove()
     }
-  }, [])
+  }, [report])
 
   return (
     <Tabs

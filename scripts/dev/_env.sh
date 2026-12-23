@@ -26,6 +26,12 @@ if [ -z "${ANDROID_HOME:-}" ] && [ -d "$HOME/Library/Android/sdk" ]; then
 fi
 if [ -n "${ANDROID_HOME:-}" ]; then
   export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+  if ! command -v cmake >/dev/null 2>&1 && [ -d "$ANDROID_HOME/cmake" ]; then
+    CMAKE_BIN="$(find "$ANDROID_HOME/cmake" -maxdepth 2 -type d -name bin 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [ -n "$CMAKE_BIN" ]; then
+      export PATH="$CMAKE_BIN:$PATH"
+    fi
+  fi
 fi
 
 if [ -z "${JAVA_HOME:-}" ]; then
@@ -65,18 +71,32 @@ ensure_deps() {
   fi
 }
 
-check_port_8081() {
-  if lsof -iTCP:8081 -sTCP:LISTEN -t >/dev/null 2>&1; then
-    local pid
-    pid="$(lsof -iTCP:8081 -sTCP:LISTEN -t | head -n 1)"
-    log_warn "检测到 8081 端口已被占用（PID: $pid）。"
-    return 0
+# 空端口允许 Expo 自行启动。已占用时必须同时确认监听进程目录和 Metro 状态。
+metro_state() {
+  local pids cwd status
+  if ! command -v lsof >/dev/null || ! command -v curl >/dev/null; then
+    log_err "缺少 lsof 或 curl，无法核实 8081 服务。" >&2
+    return 1
   fi
+  pids=$(lsof -nP -iTCP:8081 -sTCP:LISTEN -t | sort -u) || {
+    if [ -z "$pids" ]; then echo free; return 0; fi
+    return 1
+  }
+  if [[ "$pids" =~ ^[0-9]+$ ]]; then
+    cwd=$(lsof -a -p "$pids" -d cwd -Fn | sed -n 's/^n//p') || return 1
+    if [[ "$cwd" == "$(pwd -P)" ]]; then
+      status=$(curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:8081/status) || status=""
+      if [[ "$status" == "packager-status:running" ]]; then echo ready; return 0; fi
+    fi
+  fi
+  log_err "8081 已占用，无法确认是本工程的 Metro。请检查对应终端后重试，未停止任何进程。" >&2
   return 1
 }
 
 pause_exit() {
   local code="${1:-0}"
+  # 持续集成没有交互终端，读取 EOF 会用状态 1 覆盖实际校验结果。
+  if [[ ! -t 0 ]]; then exit "$code"; fi
   printf '\n'
   if [ "$code" -eq 0 ]; then
     printf '\033[1;32m✔ 执行结束。\033[0m按回车键关闭窗口...'
@@ -85,4 +105,15 @@ pause_exit() {
   fi
   read -r _
   exit "$code"
+}
+
+# 只影响本次自动启动。保留用户已打开的设备和快照，避免单核镜像在冷启阶段频繁超时。
+launch_funonline_avd() {
+  local name="$1"
+  local cores="${FUNONLINE_AVD_CORES:-4}"
+  case "$cores" in
+    1|2|3|4|5|6|7|8) ;;
+    *) log_err "FUNONLINE_AVD_CORES 需为 1 到 8 的整数。"; return 1 ;;
+  esac
+  nohup emulator -avd "$name" -cores "$cores" -no-snapshot -no-boot-anim >/dev/null 2>&1 &
 }

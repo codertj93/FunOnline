@@ -6,6 +6,7 @@
  * - 深松绿（#115643）承担品牌主操作与选中态，青柠（#D8FA76）仅在关键灵感时刻克制点睛；
  * - 所有交互原语满足 iOS ≥44pt / Android ≥48dp 触控热区、动态字体放大与读屏无障碍规范。
  */
+import { usePane } from '@/ui/Window'
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
   Platform,
@@ -15,7 +16,6 @@ import {
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
   type ScrollViewInstance,
   type StyleProp,
   type ViewStyle,
@@ -158,14 +158,14 @@ export function Page({
     const y = getAnchor(anchorKey)
     if (y > 0) ref.current?.scrollTo({ y, animated: false })
   }, [anchorKey, getAnchor])
-  const { width } = useWindowDimensions()
+  const { usable: width, frame } = usePane(bottom)
   const floatingBottom = useFloatingClearance(true)
   return (
     <SafeAreaView
       edges={
         bottom ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']
       }
-      style={{ flex: 1, backgroundColor: dark ? c.dark : c.paper }}
+      style={[frame, { flex: 1, backgroundColor: dark ? c.dark : c.paper }]}
     >
       <ScrollView
         ref={ref}
@@ -180,6 +180,7 @@ export function Page({
             : undefined
         }
         scrollEventThrottle={80}
+        scrollIndicatorInsets={{ bottom: bottom ? 0 : floatingBottom }}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -195,7 +196,7 @@ export function Page({
           ) : undefined
         }
         contentContainerStyle={{
-          paddingHorizontal: width < 360 ? 16 : 20,
+          paddingHorizontal: width < 360 ? 16 : width >= 600 ? 24 : 20,
           paddingTop: 10,
           paddingBottom: bottom ? 40 : floatingBottom,
           maxWidth: 780,
@@ -272,6 +273,7 @@ export function Icon({
       {...props}
       haptic
       scaleTo={0.92}
+      animateOpacity={!surface}
       style={{
         width: 48,
         height: 48,
@@ -517,16 +519,19 @@ export function Picture({
   ratio = 1,
   radius = 12,
   focusY = 50,
+  priority = 'normal',
 }: {
   src: number
   ratio?: number
   radius?: number
   focusY?: number
+  priority?: 'normal' | 'high'
 }) {
   return (
     <Image
       source={src}
       recyclingKey={String(src)}
+      priority={priority}
       contentPosition={{ top: `${focusY}%`, left: '50%' }}
       cachePolicy="memory"
       transition={180}
@@ -551,7 +556,7 @@ export function Grid({
   children: ReactNode[]
   compact?: boolean
 }) {
-  const { width } = useWindowDimensions()
+  const { usable: width } = usePane()
   const columns = width >= 600 || (compact && width >= 360) ? 3 : 2
   return (
     <View style={{ gap: 14 }}>

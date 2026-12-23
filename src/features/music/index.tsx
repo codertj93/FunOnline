@@ -7,13 +7,14 @@
  * - 全屏播放器采用深邃松绿层次背景、可调节进度滑杆、青柠主控键、循环模式即时切换与中断恢复引导；
  * - 播放进度独立在 Progress 与 MiniProgress 内部订阅，避免整页随 4Hz 进度重绘。
  */
+import { usePane } from '@/ui/Window'
 import { useState, type ReactNode } from 'react'
 import {
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import { router, useLocalSearchParams } from 'expo-router'
@@ -22,6 +23,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Slider from '@react-native-community/slider'
 import {
   ChevronDown,
+  Close,
   SkipForward,
   SkipBack,
   Play,
@@ -40,6 +42,7 @@ import {
   chooseMode,
   seek,
   toggle,
+  dismiss,
   current,
 } from '@/platform/player'
 import {
@@ -75,7 +78,7 @@ export function Music() {
   const q = useCatalog('lists')
   const items = noFeed(mode) ? [] : (q.data ?? [])
   const main = items[0]
-  const { fontScale } = useWindowDimensions()
+  const { fontScale } = usePane()
 
   return (
     <Feed<(typeof lists)[number]>
@@ -340,7 +343,7 @@ function Toggle({ large = false }: { large?: boolean }) {
   const interrupted = scenarioMode === 'audio'
   const failed = useSession((s) => s.failed) || interrupted
   const Glyph = failed ? Retry : playing ? Pause : Play
-  const size = large ? 70 : 44
+  const size = large ? 70 : 40
   const color = large ? c.dark : c.white
 
   return (
@@ -406,16 +409,17 @@ function MiniProgressBar() {
   )
 }
 
-/** 全局唯一迷你播放条（挂载于四栏 Tabs 共享底栏正上方） */
+/** 全局唯一迷你播放条（仅在一级首页展示，支持主动关闭并停止当前播放） */
 export function Mini() {
-  const { width, fontScale, height } = useWindowDimensions()
+  const { width, fontScale, height } = usePane()
   const compact = width < 360 || fontScale >= 1.4 || height < 480
   const scenarioMode = useScenario()
   const t = useSession(current)
   const playing = useSession((s) => s.playing)
+  const dismissed = useSession((s) => s.dismissed)
   const failed = useSession((s) => s.failed) || scenarioMode === 'audio'
 
-  if (!t) return null
+  if (!t || dismissed) return null
 
   return (
     <View
@@ -449,17 +453,18 @@ export function Mini() {
             style={[
               s.row,
               {
-                paddingHorizontal: 11,
+                paddingLeft: 11,
+                paddingRight: 6,
                 paddingVertical: 8,
                 minHeight: 60,
-                gap: 8,
+                gap: 4,
               },
             ]}
           >
             <Tap
               label={`${w.player} ${t.title}`}
               onPress={() => router.push('/player')}
-              style={[s.row, { flex: 1, minHeight: 44, gap: 10 }]}
+              style={[s.row, { flex: 1, minHeight: 44, gap: 10, paddingRight: 4 }]}
             >
               {!compact ? (
                 <SpinningDisc active={playing && !failed} style={{ width: 40 }}>
@@ -487,17 +492,37 @@ export function Mini() {
               </View>
             </Tap>
             <Toggle />
-            <Icon
+            <SpringPressable
               label={w.skip}
-              icon={SkipForward}
-              solid
-              size={20}
-              color={c.white}
+              haptic
+              scaleTo={0.9}
               onPress={() => {
                 if (scenarioMode === 'audio') selectScenario('normal')
                 step(1)
               }}
-            />
+              style={{
+                width: 38,
+                height: 44,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <SkipForward size={18} color="rgba(255,255,255,0.92)" active />
+            </SpringPressable>
+            <SpringPressable
+              label={w.dismissMini}
+              haptic
+              scaleTo={0.9}
+              onPress={dismiss}
+              style={{
+                width: 36,
+                height: 44,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Close size={16} color="rgba(255,255,255,0.68)" strokeWidth={2} />
+            </SpringPressable>
           </View>
         </View>
       </LiquidSurface>
@@ -516,12 +541,21 @@ function Progress() {
   const duration = useSession((s) => s.duration)
   const [drag, set] = useState<number | null>(null)
   const total = duration > 0 ? duration : (t?.seconds ?? 0)
+  const [trackWidth, setTrackWidth] = useState(0)
   const currentPos = Math.min(drag ?? position, total || 1)
 
   return (
-    <View style={{ gap: 2 }}>
-      <Slider
-        style={{ height: 44 }}
+    <View style={{ gap: 2 }} onLayout={({nativeEvent}) => {
+      const next = nativeEvent.layout.width
+      if (next !== trackWidth) {
+        set(null)
+        setTrackWidth(next)
+      }
+    }}>
+      {/* 避免 Fabric 在容器尚无宽度时测量原生滑块。 */}
+      {trackWidth > 0 ? <Slider
+        key={trackWidth}
+        style={{ height: 48, width: trackWidth }}
         accessibilityLabel={w.progress}
         minimumTrackTintColor={c.lime}
         maximumTrackTintColor="rgba(255,255,255,0.22)"
@@ -537,7 +571,7 @@ function Progress() {
           seek(v)
           set(null)
         }}
-      />
+      /> : <View style={{height: 48}} />}
       <View style={s.spread}>
         {[currentPos, total].map((n, i) => (
           <Text
@@ -561,7 +595,7 @@ export function Player() {
   const scenarioMode = useScenario()
   const interrupted = scenarioMode === 'audio'
   const failed = useSession((s) => s.failed) || interrupted
-  const { height, width } = useWindowDimensions()
+  const { height, width, split, frame, fontScale } = usePane(true)
   const insets = useSafeAreaInsets()
 
   if (!t) return <Queue />
@@ -575,12 +609,25 @@ export function Player() {
       style={{ flex: 1 }}
     >
       <StatusBar style="light" />
-      <View
-        style={{
-          flex: 1,
-          paddingTop: insets.top + 8,
+      {split ? <View style={[
+        {position: 'absolute', alignItems: 'center', justifyContent: 'center'},
+        split.axis === 'vertical'
+          ? {left: 0, width: split.before, height: '100%'}
+          : {top: 0, height: split.before, width: '100%'},
+      ]}>
+        <View style={{width: Math.min(split.before, height + frame.marginTop, width + frame.marginLeft) * 0.72}}>
+          <Sleeve id={t.id} src={art[t.pic]} />
+        </View>
+      </View> : null}
+      <ScrollView
+        style={[frame, {flex: 1}]}
+        contentContainerStyle={{
+          flexGrow: 1,
+          gap: 16,
+          paddingTop: split?.axis === 'horizontal' ? 12 : insets.top + 8,
           paddingBottom: Math.max(24, insets.bottom + 16),
-          paddingHorizontal: width < 360 ? 18 : 24,
+          paddingLeft: (width < 360 ? 18 : 24) + insets.left,
+          paddingRight: (width < 360 ? 18 : 24) + insets.right,
           maxWidth: 640,
           width: '100%',
           alignSelf: 'center',
@@ -596,7 +643,7 @@ export function Player() {
             label={w.close}
             onPress={back}
           />
-          <View style={{ alignItems: 'center', gap: 2 }}>
+          <View style={{ alignItems: 'center', gap: 2, flex: 1 }}>
             <Text style={[s.eyebrow, { color: c.lime }]}>{w.playerHeading}</Text>
             <Text style={[s.caption, { color: 'rgba(255,255,255,0.78)' }]}>
               {interrupted ? w.audioInterrupted : status}
@@ -612,7 +659,7 @@ export function Player() {
           />
         </View>
 
-        <SpinningDisc
+        {!split && height >= 480 && fontScale < 1.8 ? <SpinningDisc
           active={playing && !failed}
           style={{
             width: Math.min(width - 68, height * 0.36),
@@ -622,9 +669,9 @@ export function Player() {
           }}
         >
           <Sleeve id={t.id} src={art[t.pic]} />
-        </SpinningDisc>
+        </SpinningDisc> : null}
 
-        <View style={{ gap: 18 }}>
+        <View style={{ gap: height < 480 ? 8 : 18 }}>
           <View style={s.spread}>
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={[s.feature, { color: c.white, fontSize: 26 }]}>
@@ -704,7 +751,7 @@ export function Player() {
             </SpringPressable>
           </View>
         </View>
-      </View>
+      </ScrollView>
     </LinearGradient>
   )
 }

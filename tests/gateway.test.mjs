@@ -97,3 +97,20 @@ test('T09 T10 · 429 retains retryAfter, no automatic POST replay',async()=>{
  await assert.rejects(api('feedback',{body:{body:'test message'},key:randomUUID()}),err=>err.retryAfter===30)
  assert.equal(calls,1)
 })
+
+test('T10 · 模拟断网退避期间切栏立即取消，无迟到请求',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {client}=await import('../src/data/remote.ts')
+  const controller=new AbortController()
+  let requests=0
+  const api=client('https://gateway.invalid',async()=>{
+    requests++
+    throw new TypeError('offline')
+  })
+  const pending=api('articles',{signal:controller.signal})
+  await new Promise(resolve=>setImmediate(resolve))
+  controller.abort()
+  await assert.rejects(pending,/CANCELLED/)
+  t.mock.timers.tick(4000)
+  assert.equal(requests,1)
+})

@@ -7,12 +7,9 @@
  * 3. Android 端当 enableBackgroundPlayback=false 时不激活系统锁屏媒体服务，避免无后台服务声明报错；
  * 4. 连续播放失败达到队列长度后自动熔断，杜绝全队列失效死循环。
  */
+import { recordFault } from '@/platform/diagnostics'
 import { AppState, Platform } from 'react-native'
-import {
-  createAudioPlayer,
-  setAudioModeAsync,
-  type AudioPlayer,
-} from 'expo-audio'
+import type { AudioPlayer } from 'expo-audio'
 import { create } from 'zustand'
 import { scenario, subscribeScenario } from '@/data/scenarios'
 import { tracks } from '@/data/catalog'
@@ -28,6 +25,7 @@ type State = {
   playing: boolean
   failed: boolean
   loading: boolean
+  dismissed: boolean
 }
 const blank = (index = 0): Order => ({ index, history: [], remaining: [] })
 function restore(): State {
@@ -40,6 +38,7 @@ function restore(): State {
     playing: false,
     failed: false,
     loading: false,
+    dismissed: false,
   }
   try {
     const v = JSON.parse(value('session') ?? 'null')
@@ -60,6 +59,7 @@ function restore(): State {
         order: blank(v.index),
         position: Math.max(0, v.position),
         mode: v.mode,
+        dismissed: Boolean(v.dismissed),
       }
     }
   } catch {
@@ -79,15 +79,15 @@ let engine: AudioPlayer | undefined,
   generation = 0,
   lastSaved = 0
 function checkpoint() {
-  const { ids, order, position, mode } = get()
+  const { ids, order, position, mode, dismissed } = get()
   lastSaved = Date.now()
   try {
     persist(
       'session',
-      JSON.stringify({ ids, index: order.index, position, mode }),
+      JSON.stringify({ ids, index: order.index, position, mode, dismissed }),
     )
   } catch {
-    /* Playback can continue without a resume point. */
+    recordFault('audioSnapshot')
   }
 }
 function dispose() {
@@ -98,13 +98,22 @@ function dispose() {
   const previous = engine
   engine = undefined
   if (previous) {
-    previous.pause()
+    // 系统中断后暂停可能失败，仍需注销锁屏控制并释放实例。
+    try {
+      previous.pause()
+    } catch {
+      recordFault('audioSession')
+    }
     try {
       if (Platform.OS !== 'android') previous.setActiveForLockScreen(false)
     } catch {
-      /* 释放阶段忽略系统媒体会话状态差异 */
+      recordFault('audioSession')
     }
-    previous.release()
+    try {
+      previous.release()
+    } catch {
+      recordFault('audioRelease')
+    }
   }
 }
 /** 中断与退后台都先使旧代次失效。回前台或退出演练时，必须由用户重新播放。 */
@@ -159,6 +168,9 @@ async function start(position = 0, failedCount = 0) {
   checkpoint()
   if (!foreground) return
   try {
+    // 仅在用户触发播放时解析原生模块。首次加载完成前可能已切歌或离开前台。
+    const { createAudioPlayer, setAudioModeAsync } = await import('expo-audio')
+    if (token !== generation || !foreground) return
     await setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: false,
@@ -231,23 +243,34 @@ export function play(ids: string[], index: number) {
     return
   const old = get()
   if (ids.join(',') === old.ids.join(',') && old.order.index === index) {
+    if (old.dismissed) {
+      set({ dismissed: false })
+      checkpoint()
+    }
     if (!old.playing && !old.loading) toggle()
     return
   }
   checkpoint()
-  set({ ids: ids.slice(), order: blank(index) })
+  set({ ids: ids.slice(), order: blank(index), dismissed: false })
   void start()
 }
 export function step(direction: 1 | -1, ended = false) {
   const { ids, order, mode } = get()
   if (!ids.length || scenario() === 'audio') return
   checkpoint()
-  set({ order: advance(order, ids.length, mode, direction, ended) })
+  set({
+    order: advance(order, ids.length, mode, direction, ended),
+    dismissed: false,
+  })
   void start()
 }
 export function toggle() {
   const state = get()
   if (state.loading || !foreground) return
+  if (state.dismissed) {
+    set({ dismissed: false })
+    checkpoint()
+  }
   if (!engine || state.failed) {
     void start(state.position)
     return
@@ -256,6 +279,12 @@ export function toggle() {
     engine.pause()
     checkpoint()
   } else engine.play()
+}
+/** 主动关闭首页迷你播放条：立即停止播放并释放音频实例，同时持久化隐藏态直至用户再次播放。 */
+export function dismiss() {
+  dispose()
+  set({ playing: false, loading: false, dismissed: true })
+  checkpoint()
 }
 export function chooseMode(mode: number) {
   if (![0, 1, 2].includes(mode)) return

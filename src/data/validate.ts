@@ -1,3 +1,4 @@
+/** 基于 OpenAPI 契约 Schema 的轻量运行时响应校验器（拦截非法字段、越界值与不安全协议） */
 import {schemas,type Models} from './contract.ts'
 
 type Schema = {

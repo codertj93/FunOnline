@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["FunWindowModule"] },
+  "android": { "modules": ["app.funonline.window.FunWindowModule"] }
+}

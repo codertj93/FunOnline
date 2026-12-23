@@ -215,6 +215,9 @@ export function FeedSkeleton() {
   )
 }
 
+// 让触控节点直接参与父行的 flex 分列，避免内层动画视图撑宽整行。
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
 /**
  * 具备物理回弹的按钮/卡片交互容器（SpringPressable）
  * 按下即刻在 UI 线程缩放至指定比例（默认 0.97），松手弹簧回弹，支持可选触感反馈。
@@ -226,6 +229,7 @@ export function SpringPressable({
   selected,
   scaleTo = 0.97,
   haptic = false,
+  animateOpacity = true,
   style,
   children,
 }: {
@@ -235,6 +239,8 @@ export function SpringPressable({
   selected?: boolean
   scaleTo?: number
   haptic?: boolean
+  /** 内部包含 iOS 26 GlassView 时设为 false，避免父级透明度动画干扰液态玻璃取样 */
+  animateOpacity?: boolean
   style?: StyleProp<ViewStyle>
   children: ReactNode
 }) {
@@ -243,11 +249,12 @@ export function SpringPressable({
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.get() }],
-    opacity: disabled ? 0.42 : opacity.get(),
+    ...(animateOpacity ? { opacity: disabled ? 0.42 : opacity.get() } : {}),
   }))
 
   return (
-    <Pressable
+    <AnimatedPressable
+      style={[style, animStyle]}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -256,19 +263,23 @@ export function SpringPressable({
       onPressIn={() => {
         if (disabled) return
         scale.set(withSpring(scaleTo, PRESS_SPRING))
-        opacity.set(withTiming(0.86, { duration: 90, easing: EASE_OUT }))
+        if (animateOpacity) {
+          opacity.set(withTiming(0.86, { duration: 90, easing: EASE_OUT }))
+        }
       }}
       onPressOut={() => {
         scale.set(withSpring(1, PRESS_SPRING))
-        opacity.set(withTiming(1, { duration: 150, easing: EASE_OUT }))
+        if (animateOpacity) {
+          opacity.set(withTiming(1, { duration: 150, easing: EASE_OUT }))
+        }
       }}
       onPress={() => {
         if (haptic) tapLight()
         onPress()
       }}
     >
-      <Animated.View style={[style, animStyle]}>{children}</Animated.View>
-    </Pressable>
+      {children}
+    </AnimatedPressable>
   )
 }
 

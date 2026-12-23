@@ -6,10 +6,14 @@
  * - 收藏移除统一通过全局 5 秒倒计时撤销 Toast（tone: 'undo'）恢复，消除冗余底部占位条；
  * - 清理图片缓存与清空搜索记录均走自定义底部确认弹框，零系统 Alert.alert。
  */
-import { useState } from 'react'
-import { View, Text } from 'react-native'
+import { useEffect, useState } from 'react'
+import { searchFavorites } from '@/data/favoriteSearch'
+import { diagnostics } from '@/platform/diagnostics'
+import { View, Text, TextInput } from 'react-native'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Image } from 'expo-image'
+import { Asset } from 'expo-asset'
+import { File } from 'expo-file-system'
 import {
   Filter,
   Landscape,
@@ -54,8 +58,14 @@ import { back, clearHistory } from './shared'
 
 const kinds: Kind[] = ['photos', 'articles', 'tracks']
 
+// 首页封面与详情共享撤稿规则，避免失效标题从最近收藏中泄露。
+function visibleCatalog(kind: Kind, withdrawn: boolean) {
+  return kind === 'articles' && withdrawn ? articles.slice(1) : { photos, articles, tracks }[kind]
+}
+
 /** 「我的」主页面（/library） */
 export function Library() {
+  const mode = useScenario()
   const { favorites, failed } = useLibrary()
   const settings = [
     { icon: StorageIcon, title: w.storage, path: '/library/storage' as const },
@@ -72,7 +82,7 @@ export function Library() {
         <Card>
           {kinds.map((kind, i) => {
             const entries = favorites.filter((x) => x.kind === kind)
-            const source = { photos, articles, tracks }[kind]
+            const source = visibleCatalog(kind, mode === 'withdrawn')
             const recent = source.find((t) => t.id === entries[0]?.id)
             const Glyph = [Landscape, Journal, MusicNotes][i]
             const title = w.categories[i]
@@ -198,8 +208,12 @@ export function Favorites() {
     ),
   )
 
-  const entries = useLibrary().favorites.filter((x) => x.kind === kinds[index])
-  const ids = entries.map((e) => e.id)
+  const [query, setQuery] = useState('')
+  const { favorites, failed } = useLibrary()
+  const group = favorites.filter(entry => entry.kind === kinds[index])
+  const visible = visibleCatalog(kinds[index], mode === 'withdrawn')
+  const { rows: entries, index: byId, ids } = searchFavorites(group, visible, query)
+  const filtering = Boolean(query.trim())
 
   function removeWithUndo(entry: Entry) {
     if (!favorite(entry, false)) {
@@ -239,12 +253,7 @@ export function Favorites() {
       gap={12}
       keyOf={(e) => `${e.kind}:${e.id}`}
       render={(e) => {
-        const t =
-          mode === 'withdrawn' &&
-          e.kind === 'articles' &&
-          e.id === articles[0].id
-            ? undefined
-            : { photos, articles, tracks }[e.kind].find((x) => x.id === e.id)
+        const t = byId.get(e.id)
         return (
           <Card>
             <View
@@ -284,8 +293,29 @@ export function Favorites() {
       }}
     >
       <Head title={w.favorite} back={back} />
-      <Segments items={w.kinds} active={index} select={set} />
-      {!entries.length ? (
+      <Segments items={w.kinds} active={index} select={next => {
+        if (next !== index) setQuery('')
+        set(next)
+      }} />
+      {failed && <Button label={w.retry} onPress={restore} />}
+      {(group.length > 0 || query.length > 0) && (
+        <View style={s.row}>
+          <TextInput
+            style={[s.input, { flex: 1, minWidth: 0 }]}
+            accessibilityLabel={w.filterFavorites}
+            placeholder={w.filterFavorites}
+            placeholderTextColor={c.muted}
+            value={query}
+            onChangeText={setQuery}
+            returnKeyType="search"
+            maxLength={80}
+          />
+          {query.length > 0 && <Button soft label={w.clear} onPress={() => setQuery('')} />}
+        </View>
+      )}
+      {!entries.length && !failed && filtering ? (
+        <Empty icon={Filter} title={w.noFavoritesMatch} body={w.refineFavorite} />
+      ) : !entries.length && !failed ? (
         <Empty
           icon={Heart}
           title={w.none}
@@ -308,6 +338,31 @@ export function Storage() {
   const [busy, set] = useState(false)
   const { favorites, history, read } = useLibrary()
 
+  const [revision, refreshUsage] = useState(0)
+  const [usage, setUsage] = useState<string>(w.measuringCache)
+  useEffect(() => {
+    if (busy) return
+    let current = true
+    // 仅统计当前图集已命中的磁盘文件。清理或退出后丢弃晚到的旧读数。
+    async function measure() {
+      const paths = new Set<string>()
+      for (const src of art) {
+        if (!current) return
+        const asset = Asset.fromModule(src)
+        const path = await Image.getCachePathAsync(asset.localUri ?? asset.uri)
+        if (path) paths.add(path)
+      }
+      let bytes = 0
+      for (const path of paths) {
+        const file = new File(path.startsWith('/') ? 'file://' + path : path)
+        if (file.exists) bytes += file.size
+      }
+      if (current) setUsage(bytes < 1024 ? bytes + ' B' : Math.ceil(bytes / 1024) + ' KB')
+    }
+    void measure().catch(() => { if (current) setUsage(w.unknownCache) })
+    return () => { current = false }
+  }, [busy, revision])
+
   async function clearCache() {
     const confirmed = await dialog.confirm({
       title: w.cache,
@@ -318,6 +373,7 @@ export function Storage() {
     })
     if (!confirmed) return
     set(true)
+    setUsage(w.measuringCache)
     try {
       const ok = await Image.clearDiskCache()
       toast.show({
@@ -327,6 +383,7 @@ export function Storage() {
     } catch {
       toast.show({ title: w.clearFail, tone: 'error' })
     } finally {
+      refreshUsage(value => value + 1)
       set(false)
     }
   }
@@ -362,6 +419,7 @@ export function Storage() {
           ))}
         </View>
       </Card>
+      <Text style={s.body}>{w.cacheSize} · {usage}</Text>
       <Text style={s.body}>{w.cacheInfo}</Text>
       <Button
         loading={busy}
@@ -372,14 +430,14 @@ export function Storage() {
       <Button
         soft
         label={w.clearHistory}
-        onPress={() => {
-          if (!history.length) {
-            toast.show({ title: w.historyAlreadyEmpty, tone: 'info' })
-          } else {
-            void clearHistory()
-          }
-        }}
+        disabled={!history.length}
+        onPress={() => void clearHistory()}
       />
+      <Card style={{ padding: 18, gap: 8 }}>
+        <Text style={s.label}>{w.diagnostics}</Text>
+        <Text selectable style={s.body}>{diagnostics() || w.noFaults}</Text>
+        <Text style={s.caption}>{w.diagnosticHint}</Text>
+      </Card>
     </Page>
   )
 }

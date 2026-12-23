@@ -8,7 +8,8 @@
  * 2. 旧版 iOS（< 26）且未开启降低透明度：回落至 expo-blur 系统材质毛玻璃（BlurView）；
  * 3. Android 端或开启「降低透明度」：回落至温润高对比度实色浮层与细描边，确保清晰可读。
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { recordFault } from '@/platform/diagnostics'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import {
   AccessibilityInfo,
   Platform,
@@ -25,36 +26,60 @@ import {
   type GlassStyle,
 } from 'expo-glass-effect'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useSession } from '@/platform/player'
+import { useDockHeight } from './Window'
+import { clearance } from './adaptive'
 
-let cachedReduceTransparency = false
+// 未获得系统设置时先用实底。每个运行时只有一对订阅，避免列表圆钮重复查询。
+const subscribers = new Set<() => void>()
+let restricted = true
+let cleanup: (() => void) | undefined
 
-/** 订阅系统「降低透明度」无障碍设置，变更时实时切换为实色底 */
-export function useReduceTransparency(): boolean {
-  const [reduced, setReduced] = useState(cachedReduceTransparency)
-
-  useEffect(() => {
+function subscribe(listener: () => void) {
+  subscribers.add(listener)
+  if (subscribers.size === 1 && Platform.OS === 'ios') {
     let active = true
-    AccessibilityInfo.isReduceTransparencyEnabled()
-      .then((enabled) => {
-        cachedReduceTransparency = enabled
-        if (active) setReduced(enabled)
-      })
-      .catch(() => {})
-    const sub = AccessibilityInfo.addEventListener(
-      'reduceTransparencyChanged',
-      (enabled) => {
-        cachedReduceTransparency = enabled
-        setReduced(enabled)
-      },
-    )
-    return () => {
-      active = false
-      sub.remove()
+    let reduce: boolean | undefined
+    let contrast: boolean | undefined
+    const update = () => {
+      if (!active) return
+      const next = reduce !== false || contrast !== false
+      if (restricted === next) return
+      restricted = next
+      subscribers.forEach(notify => notify())
     }
-  }, [])
+    const a = AccessibilityInfo.addEventListener('reduceTransparencyChanged', value => {
+      reduce = value
+      update()
+    })
+    const b = AccessibilityInfo.addEventListener('darkerSystemColorsChanged', value => {
+      contrast = value
+      update()
+    })
+    // 查询比切换通知晚到时，以系统最近一次通知为准。
+    void AccessibilityInfo.isReduceTransparencyEnabled().then(value => {
+      reduce ??= value
+      update()
+    }).catch(() => recordFault('transparency'))
+    void AccessibilityInfo.isDarkerSystemColorsEnabled().then(value => {
+      contrast ??= value
+      update()
+    }).catch(() => recordFault('contrast'))
+    cleanup = () => {
+      active = false
+      a.remove()
+      b.remove()
+      restricted = true
+    }
+  }
+  return () => {
+    subscribers.delete(listener)
+    if (!subscribers.size) cleanup?.()
+  }
+}
 
-  return reduced
+/** 两种可读性设置都要求不透明表面。 */
+export function useReduceTransparency() {
+  return useSyncExternalStore(subscribe, () => restricted, () => true)
 }
 
 /** 运行时判断当前设备是否可安全渲染 iOS 26 原生 Liquid Glass */
@@ -67,15 +92,9 @@ export function supportsLiquidGlass(): boolean {
   }
 }
 
-/**
- * 动态计算页面底部悬浮避让高度（供 Feed / Page / Toast 共用）
- * 悬浮底栏（62pt）+ 可选迷你播放条（74pt）+ 安全区，保证列表末项可完全滚动至浮层上方。
- */
+/** 导航高度由实际布局回传，键盘及模态不沿用旧高度。 */
 export function useFloatingClearance(includeSafeArea = true): number {
-  const insets = useSafeAreaInsets()
-  const hasMini = useSession((st) => st.ids.length > 0)
-  const safe = includeSafeArea ? Math.max(insets.bottom, 12) : 0
-  return safe + (hasMini ? 164 : 96)
+  return clearance(useSafeAreaInsets().bottom, useDockHeight(), includeSafeArea)
 }
 
 export type LiquidSurfaceProps = {
@@ -121,7 +140,7 @@ export function LiquidSurface({
   }
 
   // 旧版 iOS 材质毛玻璃回落
-  if (!reduceTransparency && Platform.OS === 'ios') {
+  if (!reduceTransparency && Platform.OS === 'ios' && Number.parseInt(String(Platform.Version), 10) < 26) {
     return (
       <BlurView
         tint={dark ? 'systemMaterialDark' : 'systemChromeMaterialLight'}

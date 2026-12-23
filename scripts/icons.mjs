@@ -1,17 +1,21 @@
+/** 将当前 SVG 控件与平台图标导出为离线预览和压缩包。 */
 import { paths, shapes } from '../src/ui/iconPaths.ts'
 import {
   readFileSync,
   mkdtempSync,
+  mkdirSync,
   writeFileSync,
   rmSync,
   renameSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
-const target = resolve('docs/FunOnline-Icons.zip')
-const work = mkdtempSync(join(tmpdir(), 'funonline-icons-'))
+// 导出物随时可从图标源码重建，不覆盖手工设计稿或写入版本库。
+const output = resolve('dist/icons')
+mkdirSync(output, { recursive: true })
+const target = join(output, 'FunOnline-Icons.zip')
+const work = mkdtempSync(join(output, '.tmp-'))
 try {
   const files = []
   const examples = {}
@@ -77,10 +81,10 @@ try {
   if (new Set(ids).size !== files.length || ids.some((id) => !examples[id]))
     throw Error('Check icon groups')
   writeFileSync(
-    'docs/Icons.html',
+    join(output, 'Icons.html'),
     `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>随身画报 · 应用图标与控件</title><style>
   body{margin:0 auto;max-width:840px;padding:5vw;background:#faf9f5;color:#182521;font:15px system-ui}header,.marks,nav,section{display:flex;align-items:center}header{gap:24px;flex-wrap:wrap}h1{font:700 30px "Songti SC",serif;margin:0}p{line-height:1.7;color:#52615a;margin:8px 0}h2{font-size:17px;margin:36px 0 12px}img{border-radius:22%}.marks{gap:12px}i{width:48px;height:48px;border-radius:50%;overflow:hidden}i img{width:150%;margin:-25%}nav,section{justify-content:space-around;padding:14px 0;border-top:1px solid #d9ddd6}nav div{color:#63716b;display:grid;justify-items:center;gap:4px}.on{color:#165d4a;font-weight:700}svg{width:24px;height:24px}section{background:#11261f;color:white}section b{background:#dbed96;color:#11261f;display:grid;place-items:center;width:52px;height:52px;border-radius:50%}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}figure{margin:0;text-align:center;border-top:1px solid #d9ddd6;padding:20px 0;color:#165d4a}figcaption{color:#52615a;margin-top:10px;font:12px monospace}figure[data-name=Heart-active]{color:#c32f48}
-  </style><header><div class="marks"><img alt="随身画报" width="108" src="${png('icon')}"><img alt="小尺寸" width="40" src="${png('icon')}"><i><img alt="Android 圆形蒙版模拟" src="${png('adaptive-icon')}"></i></div><div><h1>随身画报</h1><p>松绿 #165D4A　纸白 #FAF9F5　青柠 #DBED96</p></div></header>
+  </style><header><div class="marks"><img alt="随身画报" width="108" src="${png('icon')}"><img alt="小尺寸" width="40" src="${png('icon')}"><i><img alt="Android 圆形蒙版模拟" src="${png('adaptive-icon')}"></i></div><div><h1>随身画报</h1><p>松绿 #115643　纸白 #F6F4EE　青柠 #D8FA76</p></div></header>
   <h2>底栏 · 常规与选中</h2><nav>${row(false)}</nav><nav>${row(true)}</nav>
   <h2>播放控制</h2><section>${examples.SkipBack}<b>${examples['Play-active']}</b>${examples.SkipForward}${examples.Queue}</section>
   ${groups.map(([label, items]) => '<h2>' + label + '</h2><main>' + items.map((id) => '<figure data-name="' + id + '">' + examples[id] + '<figcaption>' + id + '</figcaption></figure>').join('') + '</main>').join('')}</html>`,

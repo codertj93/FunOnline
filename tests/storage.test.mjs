@@ -168,3 +168,37 @@ test('P1 · same version with missing trigger stays read-only',async()=>{
  assert.equal(l.useLibrary().failed,true)
  assert.equal(l.updateHistory('bad'),false)
 })
+
+test('T02 · 写入超过十条历史、重复置顶、清空重载不影响收藏', async () => {
+  const {library:l}=await setup()
+  const item={kind:'photos',id:'lake'}
+  l.favorite(item,true)
+  for(let i=0;i<13;i++) assert.ok(l.updateHistory('item'+i))
+  l.updateHistory('ITEM5')
+  l.restore()
+  const values=l.useLibrary().history.map(term=>term.toLowerCase())
+  assert.equal(values.length,10)
+  assert.equal(values[0],'item5')
+  assert.equal(new Set(values).size,10)
+  assert.ok(l.updateHistory())
+  l.restore()
+  assert.deepEqual(l.useLibrary().history,[])
+  assert.equal(l.useLibrary().favorites[0].id,'lake')
+  l.favorite(item,false)
+  l.restore()
+  assert.equal(l.useLibrary().favorites.length,0)
+})
+
+test('T07 · 关闭迷你条后重读保留隐藏状态，偏好写失败时进度一起回滚', async () => {
+  const {library, sqlite} = await setup()
+  const state = {ids:['sun'], index:0, position:11, mode:0, dismissed:true}
+  library.persist('session', JSON.stringify(state))
+  library.restore()
+  assert.deepEqual(JSON.parse(library.value('session')), state)
+  sqlite.exec("CREATE TRIGGER reject_hide BEFORE DELETE ON preferences BEGIN SELECT RAISE(ABORT,'full'); END;")
+  assert.throws(() => library.persist('session', JSON.stringify({...state, position:23, dismissed:false})))
+  assert.deepEqual(JSON.parse(library.value('session')), state)
+  sqlite.exec('DROP TRIGGER reject_hide')
+  library.persist('session', JSON.stringify({...state, dismissed:false}))
+  assert.ok(!JSON.parse(library.value('session')).dismissed)
+})

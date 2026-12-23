@@ -11,12 +11,13 @@ if ! command -v xcrun >/dev/null 2>&1; then
   pause_exit 1
 fi
 
+state=$(metro_state) || pause_exit 1
+if [[ "$state" == free ]]; then
+  log_step "8081 空闲，将由 Expo 启动 Metro。"
+fi
+
 log_step "正在打开 iOS Simulator..."
 open -a Simulator || true
-
-if ! check_port_8081; then
-  log_warn "当前 8081 端口未运行 Metro。建议另开窗口双击「启动Metro服务.command」以支持热重载。"
-fi
 
 log_step "正在执行 npm run ios（若首次或变更原生依赖将自动 prebuild + pod install）..."
 if npm run ios; then

@@ -14,6 +14,7 @@ import { StatusBar } from 'expo-status-bar'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { mountPlayer } from '@/platform/player'
 import { c } from '@/ui'
+import { WindowProvider } from '@/ui/Window'
 import { OverlayHost } from '@/ui/Overlay'
 
 const client = new QueryClient()
@@ -30,6 +31,7 @@ export default function Root() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <QueryClientProvider client={client}>
+        <WindowProvider>
         <StatusBar
           style={
             path.startsWith('/photo/') || path === '/player' ? 'light' : 'dark'
@@ -60,6 +62,7 @@ export default function Root() {
           />
         </Stack>
         <OverlayHost />
+        </WindowProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>
   )

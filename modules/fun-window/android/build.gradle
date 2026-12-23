@@ -1,0 +1,17 @@
+// 使用工程已有的 AndroidX WindowManager 版本，读取铰链与遮挡范围。
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'app.funonline.window'
+version = '1.0.0'
+android {
+  namespace 'app.funonline.window'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+dependencies {
+  implementation 'androidx.window:window:1.5.1'
+}

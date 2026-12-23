@@ -32,11 +32,13 @@ while true; do
       bash "$SCRIPT_DIR/启动Android模拟器.command" || true
       ;;
     4)
+      state=$(metro_state) || continue
+      if [[ "$state" != ready ]]; then log_warn "请先启动本工程 Metro。"; continue; fi
       log_step "正在唤起已安装的开发客户端..."
       open -a Simulator 2>/dev/null || true
       xcrun simctl launch booted app.funonline.development 2>/dev/null || log_warn "未检测到已启动的 iOS 模拟器或尚未安装开发包"
       if command -v adb >/dev/null 2>&1 && adb devices | grep -qE $'\tdevice$'; then
-        adb reverse tcp:8081 tcp:8081 || true
+        adb reverse tcp:8081 tcp:8081 || { log_err "Android 端口映射失败。"; continue; }
         adb shell am start -a android.intent.action.VIEW -d "funonline-development://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081" app.funonline.development >/dev/null 2>&1 || log_warn "Android 尚未安装开发包"
       else
         log_warn "未检测到已启动的 Android 模拟器"

@@ -25,3 +25,18 @@ test('S1 · offline remains readable, timed failures recover and cannot override
  assert.equal(noFeed(scenario()),false)
  selectScenario('normal')
 })
+
+test('T10 · 短加载不闪屏，长加载保留原定结束时间，过期计时器不能复活', t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  selectScenario('loading')
+  t.mock.timers.tick(199)
+  assert.equal(scenario(),'normal')
+  selectScenario('normal')
+  t.mock.timers.tick(500)
+  assert.equal(scenario(),'normal')
+  selectScenario('loading')
+  t.mock.timers.tick(201)
+  assert.equal(scenario(),'loading')
+  t.mock.timers.tick(4299)
+  assert.equal(scenario(),'normal')
+})
