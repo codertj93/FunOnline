@@ -1,7 +1,7 @@
 /** T11/T12：目录调整后，核查文档、运行资源及启动脚本，不依赖联网或本地生成物。 */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 const files = dir => readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -45,5 +45,15 @@ test('T12 · README 版本、包管理工具与章节导航一致', () => {
   const headings = new Set([...readme.matchAll(/^## (.+)$/gm)].map(match => match[1]))
   for (const [, target] of readme.matchAll(/\]\(#([^)]+)\)/g)) {
     assert.ok(headings.has(target), target)
+  }
+})
+
+test('T12 · 本工程和跨工程停止 Metro 的入口必须隔离且可双击', () => {
+  const menu = read('scripts/dev/启动开发控制台.command')
+  for (const [name, scope] of [['停止Metro服务', 'project'], ['停止全部Metro服务', 'all']]) {
+    const file = 'scripts/dev/' + name + '.command'
+    assert.ok(statSync(file).mode & 0o100)
+    assert.ok(read(file).includes('stop_metro ' + scope))
+    assert.ok(menu.includes(name + '.command'))
   }
 })

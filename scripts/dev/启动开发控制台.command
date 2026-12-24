@@ -14,12 +14,14 @@ show_menu() {
   printf '  [4] 仅唤起已安装的 iOS / Android 应用（不重编，直连 Metro）\n'
   printf '  [5] 干净重建原生目录并清理 CMake 残留（prebuild --clean）\n'
   printf '  [6] 运行提交前全量质量校验（check / lint / verify:m0 / doctor / README）\n'
+  printf '  [7] 仅停止本工程的 Metro 服务\n'
+  printf '  [8] 停止当前用户所有工程的 Metro 服务\n'
   printf '  [0] 退出\n\n'
 }
 
 while true; do
   show_menu
-  printf '请输入选项编号并回车 [0-6]: '
+  printf '请输入选项编号并回车 [0-8]: '
   read -r choice
   case "$choice" in
     1)
@@ -56,11 +58,17 @@ while true; do
     6)
       bash "$SCRIPT_DIR/提交前全量校验.command" || true
       ;;
+    7)
+      bash "$SCRIPT_DIR/停止Metro服务.command" || true
+      ;;
+    8)
+      bash "$SCRIPT_DIR/停止全部Metro服务.command" || true
+      ;;
     0)
       exit 0
       ;;
     *)
-      log_warn "无效输入，请输入 0–6。"
+      log_warn "无效输入，请输入 0–8。"
       sleep 1
       ;;
   esac
