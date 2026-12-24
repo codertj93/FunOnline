@@ -41,6 +41,8 @@ export type FeedProps<T> = {
   items: T[]
   keyOf: (item: T) => string
   render: (item: T, index: number) => ReactNode
+  /** 固定导航不参与列表头部测量，切换分段时保留内容锚点。 */
+  navigation?: ReactNode
   children: ReactNode
   footer?: ReactNode
   bottom?: boolean
@@ -60,6 +62,7 @@ export function Feed<T>({
   keyOf,
   render,
   children,
+  navigation,
   footer,
   bottom,
   anchor,
@@ -122,6 +125,7 @@ export function Feed<T>({
       }
       style={[frame, { flex: 1, backgroundColor: c.paper }]}
     >
+      {navigation}
       <FlatList
         ref={ref}
         data={items}

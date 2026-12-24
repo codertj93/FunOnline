@@ -1,9 +1,10 @@
 /**
  * 第一期本地样板内容目录（壁纸 / 资讯 / 试听曲目与歌单）
  *
- * 说明：所有图片与 36 秒试听 WAV 均随内测包内置，供离线及本地 Mock 闭环体验，
+ * 说明：图片、原有试听 WAV 与 CC0 流行音乐 均随内测包内置，供离线及本地 Mock 闭环体验，
  * 不含任何未授权线上源或生产密钥。
  */
+import { popCatalog } from './pop'
 import { useQuery } from '@tanstack/react-query'
 export const art: number[] = [
   require('../../assets/mock/images/0.jpg'),
@@ -110,7 +111,7 @@ export const articles = [
     body: '收藏夹里可以只留下一条索引。它体积小、读取快，适合在本机保存。\n\n索引能帮你找回作品，却不等于保存了原图。需要在无网络的地方使用壁纸时，可以提前将它保存到相册。',
   },
 {"id": "tram", "title": "雨夜拍摄，等一辆车经过", "channel": "设计", "date": "2026-12-17", "pic": 7, "url": null, "body": "傍晚雨停，街灯和车窗在路面上投下两道窄窄的亮光。把相机放低，等一辆车驶到光带交汇的地方。\n\n路人撑起的伞恰好能挡住刺眼的店招。多等一个红灯，画面里的人和车又会换一种排列。"}, {"id": "leaf", "title": "一片叶子的两种绿色", "channel": "设计", "date": "2026-12-16", "pic": 13, "url": null, "body": "同一片叶子，顺光时看得清表面的水滴，逆光时叶脉像一小张地图。\n\n把白纸放在背光一面，稍稍转动，比较阴影里哪几条叶脉先显现出来。"}, {"id": "queue", "title": "随机播放为什么总遇到同一首？", "channel": "科技", "date": "2026-12-15", "pic": 12, "url": null, "body": "每次都从整张歌单里抽一首，刚刚听过的歌也可能再次出现。\n\n随身画报的试玩队列会把听过的歌放在一边。一轮结束再打乱，按上一首时沿着刚刚走过的顺序返回。"}, {"id": "save", "title": "保存图片前，为什么只需要添加权限？", "channel": "应用", "date": "2026-12-14", "pic": 6, "url": null, "body": "选择一张壁纸保存到手机，只需要向相册添加一张新照片。\n\n即使暂时拒绝添加，仍然可以用心形按钮记下作品，之后再决定是否保存。"}, {"id": "arch", "title": "用一条阴影分开冷暖", "channel": "设计", "date": "2026-12-13", "pic": 10, "url": null, "body": "朱红墙面围出一块蓝天。一道阴影让正午的建筑多了一层深度。\n\n沿着墙向前走几步，把画面边缘与拱门的一侧对齐，比较留白位置的变化。"}, {"id": "sizing", "title": "图片如何适应不同尺寸的屏幕？", "channel": "科技", "date": "2026-12-12", "pic": 11, "url": null, "body": "同一张正方形照片，铺满竖屏时会裁掉左右两边。选择完整显示就能看到原来的构图。\n\n在壁纸预览中切换右上角的适配按钮，留意松枝和远山在画面里的位置。"}, {"id": "album", "title": "重新找回上一次的播放位置", "channel": "应用", "date": "2026-12-11", "pic": 9, "url": null, "body": "播放中关闭应用，再打开时可以看到上一次的歌名。\n\n播放器会保留进度并等待你点按播放。重新接上耳机时，也请先确认输出设备。"}, {"id": "expo-image", "title": "图像加载与缓存的实现说明", "channel": "科技", "date": "2026-12-10", "pic": 8, "url": "https://docs.expo.dev/versions/latest/sdk/image/", "body": ""}]
-export const tracks = [
+const samples = [
   {
     id: 'night',
     title: '城市夜航',
@@ -140,10 +141,31 @@ export const tracks = [
     file: require('../../assets/mock/audio/3.wav'),
   },
 ]
-export const lists = tracks.map((t, i) => ({
+// Metro 需要静态资源路径。由曲目 ID 约束映射，漏打包任何一首都应在类型检查时失败。
+const popFiles: Record<typeof popCatalog[number]['id'], number> = {
+  'retro-synths': require('../../assets/mock/audio/retro-synths.m4a'),
+  'funky-pop': require('../../assets/mock/audio/funky-pop.m4a'),
+  'city-in-the-rearview': require('../../assets/mock/audio/city-in-the-rearview.m4a'),
+  'bouncing': require('../../assets/mock/audio/bouncing.m4a'),
+  'venus-2': require('../../assets/mock/audio/venus-2.m4a'),
+  'happy-dance-2': require('../../assets/mock/audio/happy-dance-2.m4a'),
+  'saturn-1': require('../../assets/mock/audio/saturn-1.m4a'),
+  'morning-light': require('../../assets/mock/audio/morning-light.m4a'),
+}
+
+/** 流行分区和内置播放器共用同一批音频资源及署名。 */
+export const popTracks = popCatalog.map(track => ({
+  ...track,
+  artist: 'HoliznaCC0',
+  file: popFiles[track.id],
+}))
+
+/** 旧歌单独立编排，新增曲目不会悄悄改变用户已有的播放顺序。 */
+export const tracks = [...samples.map(t => ({ ...t, artist: null })), ...popTracks]
+export const lists = samples.map((t, i) => ({
   ...t,
   genre: ['电子', '轻节拍', '氛围', '极简'][i],
-  ids: [0, 1, 2].map((j) => tracks[(i + j) % 4].id),
+  ids: [0, 1, 2].map((j) => samples[(i + j) % samples.length].id),
 }))
 export const catalog = { photos, articles, lists }
 export function useCatalog<K extends keyof typeof catalog>(kind: K) {

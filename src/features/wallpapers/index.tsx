@@ -7,6 +7,7 @@
  * - 搜索页提供聚焦态松绿边框、内联清空按钮与自动换行的历史标签胶囊；
  * - 分段切换通过 useScrollAnchor 在双端恢复各自滚动锚点。
  */
+import { usePhotoOrigin } from '../photoOrigin'
 import { grid } from '@/ui/adaptive'
 import { usePane } from '@/ui/Window'
 import { useState, useRef, useMemo, type ReactNode } from 'react'
@@ -26,6 +27,7 @@ import { filtered, term } from '@/data/rules'
 import { useLibrary, updateHistory } from '@/data/library'
 import {
   Head,
+  HomeBar,
   Icon,
   Tap,
   Grid,
@@ -60,16 +62,9 @@ const topics = Array.from(new Set(photos.flatMap((x) => x.tags))).filter((x) =>
   ].includes(x),
 )
 
-/** 打开全屏沉浸预览，仅向路由传递稳定 ID 集合 */
-function preview(items: typeof photos, id: string) {
-  router.push({
-    pathname: '/photo/[id]',
-    params: { id, ids: items.map((x) => x.id).join(',') },
-  })
-}
-
 /** 虚拟化双列/三列壁纸画廊容器 */
 function Gallery({
+  navigation,
   items,
   children,
   skip = 0,
@@ -78,6 +73,7 @@ function Gallery({
   refresh,
   loading,
 }: {
+  navigation?: ReactNode
   items: typeof photos
   children: ReactNode
   skip?: number
@@ -87,10 +83,12 @@ function Gallery({
   loading?: boolean
 }) {
   const { usable: width, fontScale } = usePane()
+  const origin = usePhotoOrigin()
   const cols = grid(width, fontScale)
   const rows = items.slice(skip).filter((_, i) => i % cols === 0)
   return (
     <Feed
+      navigation={navigation}
       items={rows}
       initialRows={skip > 0 ? 1 : 3}
       groupIds={rows.map((_, row) => items.slice(skip + row * cols, skip + (row + 1) * cols).map(x => x.id))}
@@ -109,10 +107,12 @@ function Gallery({
                 key={x.id}
                 label={x.title}
                 scaleTo={0.975}
-                onPress={() => preview(items, x.id)}
+                onPress={() => origin.open(x.id, items.map(item => item.id))}
                 style={{ flex: 1, gap: 8 }}
               >
-                <Picture src={art[x.pic]} ratio={0.78} radius={14} />
+                <View collapsable={false} ref={origin.bind(x.id)}>
+                  <Picture src={art[x.pic]} ratio={0.78} radius={14} />
+                </View>
                 <View style={{ paddingHorizontal: 2, gap: 2 }}>
                   <Text
                     numberOfLines={1}
@@ -140,6 +140,7 @@ function Gallery({
 
 /** 壁纸主栏目（推荐 / 分类 / 最新） */
 export function Wallpapers() {
+  const origin = usePhotoOrigin()
   const [index, set] = useState(0)
   const mode = useScenario()
   const anchor = useScrollAnchor(index)
@@ -154,6 +155,21 @@ export function Wallpapers() {
 
   return (
     <Gallery
+      navigation={
+        <HomeBar
+          title={w.tabs[0]}
+          action={
+            <Icon
+              icon={Search}
+              surface
+              label={w.search}
+              onPress={() => router.push('/search')}
+            />
+          }
+        >
+          <Segments items={w.wall} active={index} select={set} />
+        </HomeBar>
+      }
       items={index === 1 ? [] : items}
       skip={index === 0 ? 1 : 0}
       footer={
@@ -167,16 +183,7 @@ export function Wallpapers() {
       refresh={query.refetch}
       loading={query.isFetching}
     >
-      <Head title={w.tabs[0]} eyebrow={w.eyebrowWall}>
-        <Icon
-          icon={Search}
-          surface
-          label={w.search}
-          onPress={() => router.push('/search')}
-        />
-      </Head>
       <ScenarioNotice />
-      <Segments items={w.wall} active={index} select={set} />
       {index === 1 ? (
         noFeed(mode) ? null : (
           <Grid>
@@ -239,9 +246,9 @@ export function Wallpapers() {
             <SpringPressable
               label={first.title}
               scaleTo={0.988}
-              onPress={() => preview(items, first.id)}
+              onPress={() => origin.open(first.id, items.map(item => item.id))}
             >
-              <View style={{ position: 'relative' }}>
+              <View collapsable={false} ref={origin.bind(first.id)} style={{ position: 'relative' }}>
                 <Picture
                   src={art[first.pic]}
                   ratio={height < 700 || width >= 600 ? 1.32 : 1.04}
@@ -263,7 +270,7 @@ export function Wallpapers() {
               <Tap
                 style={{ flex: 1, gap: 4 }}
                 label={first.title}
-                onPress={() => preview(items, first.id)}
+                onPress={() => origin.open(first.id, items.map(item => item.id))}
               >
                 <Text style={s.feature}>{first.title}</Text>
                 <Text style={s.caption}>
@@ -376,6 +383,7 @@ export function SearchPage() {
               onPress={() => {
                 set('')
                 query('')
+                box.current?.focus()
               }}
             />
           ) : null}
@@ -390,8 +398,8 @@ export function SearchPage() {
         <Text style={[s.note, { color: c.red }]}>{w.tooLong}</Text>
       )}
       {q ? (
-        items.length ? null : (
-          <Empty icon={Search} title={w.empty} body={w.suggest} />
+        items.length ? <Text accessibilityLiveRegion="polite" style={s.caption}>{w.matches(items.length)}</Text> : (
+          <Empty icon={Search} title={w.empty} body={w.suggest} action={<Button soft label={w.editSearch} onPress={() => box.current?.focus()} />} />
         )
       ) : history.length ? (
         <View style={{ gap: 12 }}>

@@ -47,8 +47,8 @@ def main() -> None:
     serial = parser.parse_args().serial
     if not re.fullmatch(r'emulator-\d+', serial):
         parser.error('仅支持 Android 模拟器')
-    for tab, expected in [('壁纸', '每日一图'), ('资讯', 'EDITORIAL DIGEST · 精选摘要'),
-                          ('乐库', 'VINYL LISTENING · 伴听唱片'), ('我的', '本机收藏'),
+    for tab, expected in [('壁纸', '每日一图'), ('资讯', '选择频道'),
+                          ('乐库', '接下来播放'), ('我的', '本机收藏'),
                           ('存储管理', '本次启动的异常计数')]:
         x, y = locate(serial, tab, True)
         adb(serial, 'shell', 'input', 'tap', str(x), str(y))

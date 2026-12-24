@@ -29,3 +29,21 @@ test('T11 · 样本静态引用与磁盘资源双向一致', () => {
   assert.ok(references.length)
   assert.deepEqual([...new Set(references)].sort(), files('assets/mock').map(file => resolve(file)).sort())
 })
+
+test('T12 · 离线热点稿完整复用 PDF 的 40 张分稿', async () => {
+  const { renderDesign } = await import('../scripts/export-design.mts')
+  const html = renderDesign()
+  assert.equal(html.match(/data:image\/jpeg;base64,\/9j\//g)?.length, 40)
+})
+
+test('T12 · README 版本、包管理工具与章节导航一致', () => {
+  const readme = read('README.md')
+  const pkg = JSON.parse(read('package.json'))
+  assert.ok(readme.includes('v' + pkg.version), '缺少当前应用版本')
+  assert.ok(readme.includes('Node.js ' + read('.nvmrc').trim()), '缺少 Node 版本')
+  assert.ok(readme.includes(pkg.packageManager.replace('@', ' ')), '缺少 npm 版本')
+  const headings = new Set([...readme.matchAll(/^## (.+)$/gm)].map(match => match[1]))
+  for (const [, target] of readme.matchAll(/\]\(#([^)]+)\)/g)) {
+    assert.ok(headings.has(target), target)
+  }
+})

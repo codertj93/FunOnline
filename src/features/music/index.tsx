@@ -1,5 +1,5 @@
 /**
- * 乐库与全局音频播放器页面集合（M1 推荐/曲风/歌单 · M2 全屏播放器/迷你条/播放队列）
+ * 乐库与全局音频播放器页面集合（M1 推荐/流行/曲风/歌单 · M2 全屏播放器/迷你条/播放队列）
  *
  * 视觉与交互设计：
  * - 热门首推采用实体黑胶封套卡 + 播放态 UI 线程微动旋转；
@@ -33,7 +33,7 @@ import {
   Retry,
   MusicNotes,
 } from '@/ui/icons'
-import { art, lists, tracks, useCatalog } from '@/data/catalog'
+import { art, lists, popTracks, tracks, useCatalog } from '@/data/catalog'
 import { noFeed, selectScenario } from '@/data/scenarios'
 import {
   useSession,
@@ -49,6 +49,7 @@ import {
   s,
   c,
   Head,
+  HomeBar,
   Tap,
   Icon,
   Segments,
@@ -61,38 +62,58 @@ import { tapSelection } from '@/ui/haptics'
 import { LiquidSurface } from '@/ui/Glass'
 import { EditorialLoader, SpinningDisc, SpringPressable } from '@/ui/Motion'
 import { toast } from '@/ui/Overlay'
-import { Record as RecordArtwork, Sleeve } from '@/ui/Record'
+import { Turntable } from '@/ui/Turntable'
+import { DiscFace, Record as RecordArtwork, Sleeve } from '@/ui/Record'
 import { w } from '@/ui/words'
 import { ScenarioNotice, useScenario } from '../Scenarios'
+import { PopHeader, PopRow } from './Pop'
 import { back, Gone, Like } from '../library/shared'
 
 function playlist(id: string) {
   router.push({ pathname: '/music/playlist/[id]', params: { id } })
 }
 
-/** 乐库主栏目（热门 / 曲风） */
+/** 乐库主栏目（热门 / 流行 / 曲风） */
 export function Music() {
   const [index, set] = useState(0)
   const mode = useScenario()
+  const pop = index === 1
   const anchor = useScrollAnchor(index)
   const q = useCatalog('lists')
-  const items = noFeed(mode) ? [] : (q.data ?? [])
-  const main = items[0]
+  const items = q.data ?? []
+  const main = noFeed(mode) ? undefined : items[0]
   const { fontScale } = usePane()
 
   return (
-    <Feed<(typeof lists)[number]>
-      items={items.slice(index ? 0 : 1)}
+    <Feed<(typeof lists)[number] | (typeof popTracks)[number]>
+      navigation={
+        <HomeBar
+          title={w.tabs[2]}
+          action={
+            <Icon
+              icon={QueueIcon}
+              surface
+              label={w.queue}
+              onPress={() => router.push('/queue')}
+            />
+          }
+        >
+          <Segments active={index} items={w.music} select={set} />
+        </HomeBar>
+      }
+      items={noFeed(mode) ? [] : pop ? popTracks : items.slice(index ? 0 : 1)}
       keyOf={(t) => t.id}
       gap={12}
       footer={
         noFeed(mode) ? null : (
           <Text style={[s.caption, { textAlign: 'center', paddingTop: 6 }]}>
-            {w.sample}
+            {pop ? w.pop.credit : w.sample}
           </Text>
         )
       }
-      render={(t) => (
+      render={(t, row) => !('ids' in t) ? (
+        <PopRow track={t} index={row} interrupted={mode === 'audio'} />
+      ) : (
         <Card>
           <View
             style={[
@@ -146,20 +167,12 @@ export function Music() {
         </Card>
       )}
       anchor={anchor}
-      refresh={q.refetch}
+      refresh={pop ? undefined : q.refetch}
       loading={q.isFetching}
     >
-      <Head title={w.tabs[2]} eyebrow={w.eyebrowMusic}>
-        <Icon
-          icon={QueueIcon}
-          surface
-          label={w.queue}
-          onPress={() => router.push('/queue')}
-        />
-      </Head>
       <ScenarioNotice />
-      <Segments active={index} items={w.music} select={set} />
-      {!noFeed(mode) && !main ? (
+      {pop && !noFeed(mode) && <PopHeader offline={mode === 'offline'} interrupted={mode === 'audio'} />}
+      {!pop && !noFeed(mode) && !main ? (
         <Empty icon={MusicNotes} title={w.noMedia} />
       ) : null}
       {!index && main ? (
@@ -275,7 +288,7 @@ export function Rows({
                 >
                   {t?.title ?? w.missing}
                 </Text>
-                <Text style={s.caption}>{w.artist}</Text>
+                <Text style={s.caption}>{t?.artist ?? w.artist}</Text>
               </View>
               {isCurrent ? <Wave size={20} color={c.green} /> : null}
             </Tap>
@@ -416,6 +429,7 @@ export function Mini() {
   const scenarioMode = useScenario()
   const t = useSession(current)
   const playing = useSession((s) => s.playing)
+  const loading = useSession((s) => s.loading)
   const dismissed = useSession((s) => s.dismissed)
   const failed = useSession((s) => s.failed) || scenarioMode === 'audio'
 
@@ -467,8 +481,8 @@ export function Mini() {
               style={[s.row, { flex: 1, minHeight: 44, gap: 10, paddingRight: 4 }]}
             >
               {!compact ? (
-                <SpinningDisc active={playing && !failed} style={{ width: 40 }}>
-                  <Sleeve id={t.id} src={art[t.pic]} />
+                <SpinningDisc key={t.id} active={playing && !failed && !loading} style={{ width: 40 }}>
+                  <DiscFace compact id={t.id} src={art[t.pic]} />
                 </SpinningDisc>
               ) : null}
               <View style={{ flex: 1, gap: 2 }}>
@@ -486,7 +500,7 @@ export function Mini() {
                       { color: failed ? c.lime : 'rgba(255,255,255,0.72)' },
                     ]}
                   >
-                    {failed ? w.error : w.artist}
+                    {failed ? w.error : t.artist ?? w.artist}
                   </Text>
                 ) : null}
               </View>
@@ -530,6 +544,10 @@ export function Mini() {
   )
 }
 
+const clockStyle = StyleSheet.create({
+  digits: { color: 'rgba(255,255,255,0.8)', fontVariant: ['tabular-nums'] },
+}).digits
+
 function time(t: number) {
   return Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0')
 }
@@ -539,10 +557,14 @@ function Progress() {
   const t = useSession(current)
   const position = useSession((s) => s.position)
   const duration = useSession((s) => s.duration)
+  const [remaining, setRemaining] = useState(false)
   const [drag, set] = useState<number | null>(null)
   const total = duration > 0 ? duration : (t?.seconds ?? 0)
   const [trackWidth, setTrackWidth] = useState(0)
   const currentPos = Math.min(drag ?? position, total || 1)
+  // AAC 容器保留毫秒精度。显示时长与歌单统一取整，拖动定位仍使用原始秒数。
+  const displayTotal = Math.round(total)
+  const displayTime = time(remaining ? Math.max(0, displayTotal - Math.floor(currentPos)) : displayTotal)
 
   return (
     <View style={{ gap: 2 }} onLayout={({nativeEvent}) => {
@@ -564,7 +586,7 @@ function Progress() {
         disabled={duration <= 0}
         maximumValue={total || 1}
         accessibilityValue={{
-          text: `${time(currentPos)} / ${time(total)}`,
+          text: `${time(currentPos)} / ${time(displayTotal)}`,
         }}
         onValueChange={set}
         onSlidingComplete={(v) => {
@@ -573,14 +595,14 @@ function Progress() {
         }}
       /> : <View style={{height: 48}} />}
       <View style={s.spread}>
-        {[currentPos, total].map((n, i) => (
-          <Text
-            key={i}
-            style={[s.caption, { color: 'rgba(255,255,255,0.74)' }]}
-          >
-            {time(n)}
-          </Text>
-        ))}
+        <Text style={[s.caption, clockStyle]}>{time(currentPos)}</Text>
+        <Tap
+          label={`${remaining ? w.remaining : w.duration} ${displayTime}`}
+          onPress={() => setRemaining(value => !value)}
+          style={{ minHeight: 44, minWidth: 60, alignItems: 'flex-end', justifyContent: 'center' }}
+        >
+          <Text style={[s.caption, clockStyle]}>{remaining ? '−' + displayTime : displayTime}</Text>
+        </Tap>
       </View>
     </View>
   )
@@ -600,6 +622,18 @@ export function Player() {
 
   if (!t) return <Queue />
 
+  const diameter = split
+    ? Math.min(split.before, height + frame.marginTop, width + frame.marginLeft) * 0.8
+    : Math.min(width - insets.left - insets.right - 70, height * 0.35, 410)
+  const disc = (
+    <Turntable
+      id={t.id}
+      src={art[t.pic]}
+      active={playing && !failed && !loading}
+      diameter={diameter}
+    />
+  )
+
   // 冷启动只恢复曲目和位置，标题不能把暂停的快照播报为正在播放。
   const status = failed ? w.playbackFailed : loading ? w.loadingTrack : playing ? w.now : w.paused
 
@@ -615,9 +649,7 @@ export function Player() {
           ? {left: 0, width: split.before, height: '100%'}
           : {top: 0, height: split.before, width: '100%'},
       ]}>
-        <View style={{width: Math.min(split.before, height + frame.marginTop, width + frame.marginLeft) * 0.72}}>
-          <Sleeve id={t.id} src={art[t.pic]} />
-        </View>
+        {disc}
       </View> : null}
       <ScrollView
         style={[frame, {flex: 1}]}
@@ -659,17 +691,7 @@ export function Player() {
           />
         </View>
 
-        {!split && height >= 480 && fontScale < 1.8 ? <SpinningDisc
-          active={playing && !failed}
-          style={{
-            width: Math.min(width - 68, height * 0.36),
-            alignSelf: 'center',
-            borderRadius: 20,
-            boxShadow: '0 18px 40px rgba(0, 0, 0, 0.42)',
-          }}
-        >
-          <Sleeve id={t.id} src={art[t.pic]} />
-        </SpinningDisc> : null}
+        {!split && height >= 480 && fontScale < 1.8 ? disc : null}
 
         <View style={{ gap: height < 480 ? 8 : 18 }}>
           <View style={s.spread}>
@@ -683,7 +705,7 @@ export function Player() {
                   { color: failed ? c.lime : 'rgba(255,255,255,0.72)' },
                 ]}
               >
-                {interrupted ? w.audioInterrupted : failed ? w.error : w.artist}
+                {interrupted ? w.audioInterrupted : failed ? w.error : t.artist ?? w.artist}
               </Text>
             </View>
             <Like dark key={t.id} kind="tracks" id={t.id} />

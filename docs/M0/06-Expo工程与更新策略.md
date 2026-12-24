@@ -53,6 +53,6 @@ runtimeVersion 属于 Expo 应用配置，在 app.config.ts 顶层使用 fingerp
 3. SDK、原生依赖、权限、插件、原生配置或本地模块变化，先重建并核查指纹。模拟原生变更后的更新必须不能被旧壳加载。指纹仅解决原生兼容，不证明 SQLite 或内容授权兼容。当前样本包不得升级到正式内容。
 4. 停发时先隔离问题渠道与来源。仅同平台、同运行时、同渠道且数据兼容才允许回退，已迁移数据库优先向前修复。记录失败率、请求号和构建号，不附个人信息。
 
-[CI 模板](ci-project.yml) 与 [EAS 模板](eas-development.yml) 仅保存在文档目录，无自动触发。CI 要求单一 npm 锁文件，缺失时失败。未在仓库安装 CI 或 EAS Workflows。EAS 模板包含两个构建任务，实际运行前核对授权及额度。
+提交前在本地运行 `scripts/dev/提交前全量校验.command`。[EAS 模板](eas-development.yml) 仅供参考，实际运行前核对授权及额度。
 
 依据 [Expo runtimeVersion](https://docs.expo.dev/eas-update/runtime-versions/) 和 [eas.json channel](https://docs.expo.dev/eas/json/#channel)。

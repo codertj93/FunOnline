@@ -33,6 +33,7 @@ import { noFeed } from '@/data/scenarios'
 import {
   Page,
   Head,
+  HomeBar,
   Icon,
   Tap,
   Picture,
@@ -73,6 +74,26 @@ export function News() {
 
   return (
     <Feed<(typeof articles)[number]>
+      navigation={
+        <HomeBar
+          title={w.tabs[1]}
+          action={
+            <Icon
+              icon={ChannelList}
+              surface
+              label={w.channel}
+              onPress={() =>
+                router.push({
+                  pathname: '/news/channels',
+                  params: { current: String(channel) },
+                })
+              }
+            />
+          }
+        >
+          <Segments items={w.channels} active={channel} select={choose} />
+        </HomeBar>
+      }
       items={items}
       keyOf={(item) => item.id}
       gap={14}
@@ -176,21 +197,7 @@ export function News() {
         )
       }
     >
-      <Head title={w.tabs[1]} eyebrow={w.eyebrowNews}>
-        <Icon
-          icon={ChannelList}
-          surface
-          label={w.channel}
-          onPress={() =>
-            router.push({
-              pathname: '/news/channels',
-              params: { current: String(channel) },
-            })
-          }
-        />
-      </Head>
       <ScenarioNotice />
-      <Segments items={w.channels} active={channel} select={choose} />
       {!noFeed(mode) && !items.length ? (
         <Empty icon={Journal} title={w.missing} />
       ) : null}
@@ -250,7 +257,7 @@ export function Article() {
     (x) => !Number(channel) || x.channel === w.channels[Number(channel)],
   )
   const [index, set] = useState(() => items.findIndex((x) => x.id === id))
-  const { usable: width } = usePane()
+  const { usable: width, fontScale } = usePane()
   const mode = useScenario()
   const item = items[index]
   const removed = mode === 'withdrawn' && item?.id === articles[0].id
@@ -358,8 +365,8 @@ export function Article() {
           ) : null}
           <View
             style={[
-              s.row,
               {
+                flexDirection: width < 360 || fontScale > 1.3 ? 'column' : 'row',
                 gap: 12,
                 paddingTop: 14,
                 borderTopWidth: StyleSheet.hairlineWidth,
@@ -367,22 +374,24 @@ export function Article() {
               },
             ]}
           >
-            <View style={{ flex: 1 }}>
-              <Button
-                soft
-                label={w.prev}
-                disabled={!index}
-                onPress={() => set(index - 1)}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Button
-                soft
-                label={w.next}
-                disabled={index === items.length - 1}
-                onPress={() => set(index + 1)}
-              />
-            </View>
+            {[-1, 1].map(step => {
+              const next = index + step
+              const target = items[next]
+              const label = step < 0 ? w.prevArticle : w.nextArticle
+              const unavailable = !target || (mode === 'withdrawn' && target.id === articles[0].id)
+              return (
+                <Tap
+                  key={step}
+                  label={unavailable ? label : `${label}，${target.title}`}
+                  disabled={unavailable}
+                  onPress={() => go(next)}
+                  style={{ flex: width < 360 || fontScale > 1.3 ? undefined : 1, minHeight: 56, backgroundColor: c.tint, borderRadius: 16, padding: 14, gap: 6 }}
+                >
+                  <Text style={[s.note, { color: c.green }]}>{label}</Text>
+                  {!unavailable && <Text numberOfLines={2} style={s.label}>{target.title}</Text>}
+                </Tap>
+              )
+            })}
           </View>
         </Animated.View>
       </GestureDetector>

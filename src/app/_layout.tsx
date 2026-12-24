@@ -32,36 +32,44 @@ export default function Root() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <QueryClientProvider client={client}>
         <WindowProvider>
-        <StatusBar
-          style={
-            path.startsWith('/photo/') || path === '/player' ? 'light' : 'dark'
-          }
-        />
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: c.paper },
-          }}
-        >
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen
-            name="photo/[id]"
-            options={{ presentation: 'fullScreenModal', animation: 'fade' }}
+          <StatusBar
+            style={
+              path.startsWith('/photo/') || path === '/player' ? 'light' : 'dark'
+            }
           />
-          <Stack.Screen
-            name="player"
-            options={{ presentation: 'fullScreenModal' }}
-          />
-          <Stack.Screen
-            name="queue"
-            options={{
-              presentation: 'formSheet',
-              sheetGrabberVisible: true,
-              sheetCornerRadius: 28,
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              // iOS 按视图控制器决定状态栏样式，全屏模态不能只依赖根节点的声明。
+              statusBarStyle: 'dark',
+              contentStyle: { backgroundColor: c.paper },
             }}
-          />
-        </Stack>
-        <OverlayHost />
+          >
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen
+              name="photo/[id]"
+              options={{
+                presentation: 'transparentModal',
+                statusBarStyle: 'light',
+                animation: 'none',
+                gestureEnabled: false,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="player"
+              options={{ presentation: 'fullScreenModal', statusBarStyle: 'light' }}
+            />
+            <Stack.Screen
+              name="queue"
+              options={{
+                presentation: 'formSheet',
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+              }}
+            />
+          </Stack>
+          <OverlayHost />
         </WindowProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>

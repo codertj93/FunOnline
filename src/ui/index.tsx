@@ -131,10 +131,46 @@ export const s = StyleSheet.create({
 })
 
 /**
+ * 一级页固定导航由安全区容器托管。左右等宽保留标题中轴，短横屏优先给内容让位。
+ * @param props 标题、右侧快捷操作及可选的分段导航。
+ */
+export function HomeBar({ title, action, children }: {
+  title: string
+  action: ReactNode
+  children?: ReactNode
+}) {
+  const { usable, height, fontScale } = usePane()
+  const compact = height < 480 && usable >= 540 && fontScale <= 1.25
+  return (
+    <View style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line, backgroundColor: c.paper }}>
+      <View style={{
+        alignSelf: 'center', width: '100%', maxWidth: 780,
+        paddingHorizontal: usable < 360 ? 10 : 14,
+        paddingVertical: 4,
+      }}>
+        <View style={[s.row, { minHeight: 48 }]}>
+          {!compact && <View style={{ width: 48 }} />}
+          <Text accessibilityRole="header" numberOfLines={1}
+            style={[s.section, { flex: 1, textAlign: compact ? 'left' : 'center' }]}>
+            {title}
+          </Text>
+          {compact && children ? <View style={{ maxWidth: '70%' }}>{children}</View> : null}
+          {action}
+        </View>
+        {!compact && children ? (
+          <View style={{ alignItems: 'center', paddingTop: 4, paddingBottom: 6 }}>{children}</View>
+        ) : null}
+      </View>
+    </View>
+  )
+}
+
+/**
  * 标准短页面容器（Page）
  * 适用于详情页、设置页、播放器等有限内容场景；长内容流请使用虚拟化组件 Feed。
  */
 export function Page({
+  navigation,
   children,
   refresh,
   loading = false,
@@ -142,6 +178,7 @@ export function Page({
   bottom = false,
   anchor,
 }: {
+  navigation?: ReactNode
   children: ReactNode
   refresh?: () => void
   loading?: boolean
@@ -167,6 +204,7 @@ export function Page({
       }
       style={[frame, { flex: 1, backgroundColor: dark ? c.dark : c.paper }]}
     >
+      {navigation}
       <ScrollView
         ref={ref}
         onScroll={
@@ -372,17 +410,15 @@ export function Button({
 
 /**
  * 页面标题栏（Head）
- * 支持一级刊头眉标（eyebrow）营造杂志层次，二级页面自动渲染左侧返回热区。
+ * 详情页根据返回操作预留左侧热区，一级页使用独立固定导航。
  */
 export function Head({
   title,
-  eyebrow,
   back,
   children,
   dark = false,
 }: {
   title: string
-  eyebrow?: string
   back?: () => void
   children?: ReactNode
   dark?: boolean
@@ -390,7 +426,6 @@ export function Head({
   const color = dark ? c.white : c.ink
   return (
     <View style={{ gap: 2 }}>
-      {eyebrow && !back ? <Text style={s.eyebrow}>{eyebrow}</Text> : null}
       <View
         style={[
           s.spread,

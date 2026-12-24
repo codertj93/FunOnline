@@ -71,17 +71,23 @@ test('T11 · launcher art for both platforms uses opaque square PNGs', async () 
   }
 })
 
+test('T12 · README 正文、链接和隐藏注释均不得泄露 Expo 账号或项目标识', async () => {
+  const { default: config } = await import('../app.config.ts?development')
+  const readme = readFileSync('README.md', 'utf8').toLowerCase()
+  for (const value of [config.owner, config.extra.eas.projectId, 'expo.dev/accounts/']) {
+    assert.ok(!readme.includes(value.toLowerCase()), 'README 含 Expo 账号或项目标识')
+  }
+})
+
 test('T12 · project and runtime policy stay consistent across delivery materials', async () => {
   const { default: config } = await import('../app.config.ts?development')
   const fullName = '@' + config.owner + '/' + config.slug
   for (const file of [
-    'README.md',
     'docs/05-开发与验收计划.md',
     'docs/M0/05-准入与合规.md',
     'docs/M0/06-Expo工程与更新策略.md',
     'docs/M0/01-openapi.yaml',
     'docs/M0/eas-development.yml',
-    'docs/M0/ci-project.yml',
   ]) {
     const content = readFileSync(file, 'utf8')
     assert.ok(content.includes(fullName), file)

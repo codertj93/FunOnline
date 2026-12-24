@@ -163,3 +163,32 @@ export function Record({ id, src }: { id: string; src: number }) {
     </View>
   )
 }
+
+/**
+ * 播放页和迷你条共用的黑胶盘面。旋转层按正方形布局，圆形裁切限制在封面内部，
+ * 避免 Android 绘制阴影时裁掉外圈。小尺寸放大唱标以便辨认曲目。
+ */
+export function DiscFace({ id, src, compact = false }: { id: string; src: number; compact?: boolean }) {
+  return (
+    <View accessible={false} style={{
+      width: '100%', aspectRatio: 1, borderRadius: 999,
+      justifyContent: 'center', alignItems: 'center', backgroundColor: '#171817',
+      boxShadow: compact ? undefined : '0 0 0 1px #ffffff38, 0 12px 30px #00000055',
+    }}>
+      <View style={{ position: 'absolute', width: '100%', height: '100%' }}>
+        <SvgXml xml={vinyl} width="100%" height="100%" />
+      </View>
+      <View style={{
+        width: compact ? '78%' : '63%', aspectRatio: 1, borderRadius: 999,
+        overflow: 'hidden', borderWidth: compact ? 1 : 3, borderColor: '#101511',
+        alignItems: 'center', justifyContent: 'center',
+      }}>
+        <Sleeve id={id} src={src} />
+        <View style={{
+          position: 'absolute', width: '10%', aspectRatio: 1, borderRadius: 999,
+          backgroundColor: '#08130f', borderColor: '#efe9d4', borderWidth: compact ? 0 : 2,
+        }} />
+      </View>
+    </View>
+  )
+}

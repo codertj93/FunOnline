@@ -6,10 +6,11 @@
  * - 收藏移除统一通过全局 5 秒倒计时撤销 Toast（tone: 'undo'）恢复，消除冗余底部占位条；
  * - 清理图片缓存与清空搜索记录均走自定义底部确认弹框，零系统 Alert.alert。
  */
-import { useEffect, useState } from 'react'
+import { usePhotoOrigin } from '../photoOrigin'
+import { useEffect, useState, useRef } from 'react'
 import { searchFavorites } from '@/data/favoriteSearch'
 import { diagnostics } from '@/platform/diagnostics'
-import { View, Text, TextInput } from 'react-native'
+import { View, Text, TextInput, type TextInputInstance } from 'react-native'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Image } from 'expo-image'
 import { Asset } from 'expo-asset'
@@ -41,6 +42,7 @@ import {
   Picture,
   Page,
   Head,
+  HomeBar,
   Button,
   Icon,
   Tap,
@@ -75,8 +77,14 @@ export function Library() {
   ]
 
   return (
-    <Page>
-      <Head title={w.tabs[3]} eyebrow={w.eyebrowLibrary} />
+    <Page
+      navigation={
+        <HomeBar
+          title={w.tabs[3]}
+          action={<Icon icon={PrivacyIcon} surface label={w.privacy} onPress={() => router.push('/library/privacy')} />}
+        />
+      }
+    >
       <View style={{ gap: 10 }}>
         <Text style={s.section}>{w.shelf}</Text>
         <Card>
@@ -199,6 +207,8 @@ export function Library() {
 
 /** 分组本机收藏详情页（/library/favorites）：移除后触发全局 5 秒倒计时撤销 Toast */
 export function Favorites() {
+  const origin = usePhotoOrigin()
+  const search = useRef<TextInputInstance>(null)
   const mode = useScenario()
   const param = useLocalSearchParams<{ kind: string }>()
   const [index, set] = useState(
@@ -234,11 +244,7 @@ export function Favorites() {
   }
 
   function open({ kind, id }: Entry) {
-    if (kind === 'photos')
-      router.push({
-        pathname: '/photo/[id]',
-        params: { id, ids: ids.join(',') },
-      })
+    if (kind === 'photos') origin.open(id, ids)
     if (kind === 'articles')
       router.push({ pathname: '/library/article/[id]', params: { id } })
     if (kind === 'tracks') {
@@ -269,7 +275,7 @@ export function Favorites() {
                 style={[s.row, { flex: 1, minHeight: 48, gap: 12 }]}
               >
                 {t ? (
-                  <View style={{ width: 64 }}>
+                  <View ref={e.kind === 'photos' ? origin.bind(e.id) : undefined} collapsable={false} style={{ width: 64 }}>
                     {e.kind === 'tracks' ? (
                       <Sleeve id={t.id} src={art[t.pic]} />
                     ) : (
@@ -302,6 +308,7 @@ export function Favorites() {
         <View style={s.row}>
           <TextInput
             style={[s.input, { flex: 1, minWidth: 0 }]}
+            ref={search}
             accessibilityLabel={w.filterFavorites}
             placeholder={w.filterFavorites}
             placeholderTextColor={c.muted}
@@ -310,9 +317,10 @@ export function Favorites() {
             returnKeyType="search"
             maxLength={80}
           />
-          {query.length > 0 && <Button soft label={w.clear} onPress={() => setQuery('')} />}
+          {query.length > 0 && <Button soft label={w.clearInput} onPress={() => { setQuery(''); search.current?.focus() }} />}
         </View>
       )}
+      {filtering && !failed && <Text style={s.caption} accessibilityLiveRegion="polite">{w.matches(entries.length)}</Text>}
       {!entries.length && !failed && filtering ? (
         <Empty icon={Filter} title={w.noFavoritesMatch} body={w.refineFavorite} />
       ) : !entries.length && !failed ? (

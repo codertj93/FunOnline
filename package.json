@@ -6,6 +6,7 @@
   "packageManager": "npm@11.18.0",
   "scripts": {
     "start": "expo start",
+    "design": "node scripts/export-design.mts",
     "ios": "expo run:ios",
     "android": "expo run:android",
     "check": "tsc --noEmit",

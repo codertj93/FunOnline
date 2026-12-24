@@ -95,7 +95,7 @@ metro_state() {
 
 pause_exit() {
   local code="${1:-0}"
-  # 持续集成没有交互终端，读取 EOF 会用状态 1 覆盖实际校验结果。
+  # 脚本在非交互环境运行时，读取 EOF 会用状态 1 覆盖实际校验结果。
   if [[ ! -t 0 ]]; then exit "$code"; fi
   printf '\n'
   if [ "$code" -eq 0 ]; then
