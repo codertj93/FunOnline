@@ -104,13 +104,20 @@ if [ ! -f "$PROJECT_ROOT/$RAW_APK" ]; then
   pause_exit 1
 fi
 
-# 归档至 git 忽略的 dist/apk/ 目录，附带时间戳与短提交哈希，便于直接拖拽手动上传分发
+# 归档至 git 忽略的 dist/apk/ 目录，附带时间戳与短提交哈希，并清理旧 APK 最多仅保留最新 1 份
 OUT_DIR="$PROJECT_ROOT/dist/apk"
 mkdir -p "$OUT_DIR"
 STAMP="$(date '+%Y%m%d-%H%M')"
 SHORT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo 'local')"
 OUT_APK="$OUT_DIR/FunOnline-${BUILD_KIND}-${STAMP}-${SHORT_SHA}.apk"
 cp "$PROJECT_ROOT/$RAW_APK" "$OUT_APK"
+
+# 仅在新包复制成功后清理 dist/apk/ 中除最新包以外的旧 APK，防止本地构建产物持续膨胀
+for old_apk in "$OUT_DIR"/*.apk; do
+  [ -e "$old_apk" ] || continue
+  [ "$old_apk" = "$OUT_APK" ] && continue
+  rm -f "$old_apk"
+done
 
 APK_SIZE="$(du -h "$OUT_APK" | awk '{print $1}')"
 APK_SHA256="$(shasum -a 256 "$OUT_APK" | awk '{print $1}')"

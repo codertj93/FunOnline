@@ -99,3 +99,36 @@ test('T12 · Android 开发启动校正预览标识和链接，配置异常时�
   assert.equal(prepare('yes').status, 0)
   assert.equal(existsSync(join(root, 'dist')), false)
 })
+
+test('T12 · 打包新 APK 后自动清理旧包，dist/apk/ 最多仅保留最新 1 份', (t) => {
+  const script = 'scripts/dev/打包Android安装包.command'
+  const root = mkdtempSync(join(tmpdir(), 'funonline-apk-prune-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'android/app/src/main'), { recursive: true })
+  mkdirSync(join(root, 'android/app/build/outputs/apk/release'), { recursive: true })
+  mkdirSync(join(root, 'scripts/dev'), { recursive: true })
+  mkdirSync(join(root, 'dist/apk'), { recursive: true })
+  writeFileSync(join(root, script), read(script))
+  writeFileSync(join(root, 'android/app/build.gradle'), "applicationId 'app.funonline.preview'")
+  writeFileSync(join(root, 'android/app/src/main/AndroidManifest.xml'), 'android:scheme="funonline-preview"')
+  writeFileSync(join(root, 'android/gradlew'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 })
+  writeFileSync(join(root, 'android/app/build/outputs/apk/release/app-release.apk'), 'new-apk-bytes')
+  writeFileSync(join(root, 'dist/apk/FunOnline-preview-20260101-0001-old1.apk'), 'old1')
+  writeFileSync(join(root, 'dist/apk/FunOnline-preview-20260101-0002-old2.apk'), 'old2')
+  writeFileSync(join(root, 'scripts/dev/_env.sh'), `
+    set -eu
+    PROJECT_ROOT="$PWD"
+    ensure_deps() { :; }
+    log_title() { :; }
+    log_step() { :; }
+    log_err() { echo "$1" >&2; }
+    pause_exit() { exit "\${1:-0}"; }
+  `)
+  const res = spawnSync('bash', [script, '--no-open'], {
+    cwd: root, env: { PATH: process.env.PATH, LANG: 'en_US.UTF-8' }, encoding: 'utf8',
+  })
+  assert.equal(res.status, 0, res.stderr)
+  const kept = readdirSync(join(root, 'dist/apk')).filter((name) => name.endsWith('.apk'))
+  assert.equal(kept.length, 1)
+  assert.equal(read(join(root, 'dist/apk', kept[0])), 'new-apk-bytes')
+})

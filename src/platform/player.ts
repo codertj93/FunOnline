@@ -8,6 +8,7 @@
  * 4. 连续播放失败达到队列长度后自动熔断，杜绝全队列失效死循环。
  */
 import { recordFault } from '@/platform/diagnostics'
+import { Asset } from 'expo-asset'
 import { AppState, Platform } from 'react-native'
 import type { AudioPlayer } from 'expo-audio'
 import { create } from 'zustand'
@@ -143,6 +144,43 @@ export function mountPlayer() {
     dispose()
   }
 }
+/**
+ * 按需加载 expo-audio：
+ * - 在 React Native / Metro 环境中优先使用同步 require，将模块打入主包但延迟到首次播放才初始化，
+ *   避免 Metro lazy split bundle 在重启/离线/热更后触发「Requiring unknown module」导致全队列失效；
+ * - 在 Node ESM 单元测试环境下回落到动态 import，继续满足冷启零加载断言（T07）。
+ */
+async function loadAudio(): Promise<typeof import('expo-audio')> {
+  if (typeof require === 'function') {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-audio') as typeof import('expo-audio')
+  }
+  return import('expo-audio')
+}
+
+/**
+ * 优先将本地打包音频解析为磁盘 file:// 地址，避免 iOS 开发包依赖 Metro HTTP 持续流播。
+ * Android 独立包原生资源（file:///android_res/ 或无 localUri）回落原始资源 ID，交由 ExpoAudio 直接读取 res/raw。
+ */
+async function resolveTrackSource(
+  file: number,
+): Promise<number | { uri: string }> {
+  if (typeof file !== 'number') return file
+  try {
+    const asset = await Asset.fromModule(file).downloadAsync()
+    const uri = asset.localUri
+    if (
+      uri?.startsWith('file:///') &&
+      !uri.startsWith('file:///android_res/')
+    ) {
+      return { uri }
+    }
+  } catch {
+    recordFault('audioSession')
+  }
+  return file
+}
+
 /** 只在本轮内累计加载失败次数，手动换歌、重试及自然结束均开启新一轮。 */
 async function start(position = 0, failedCount = 0) {
   const t = current(get())
@@ -171,16 +209,29 @@ async function start(position = 0, failedCount = 0) {
   checkpoint()
   if (!foreground) return
   try {
-    // 仅在用户触发播放时解析原生模块。首次加载完成前可能已切歌或离开前台。
-    const { createAudioPlayer, setAudioModeAsync } = await import('expo-audio')
+    // 仅在用户触发播放时解析原生模块与本地资源。首次加载完成前可能已切歌或离开前台。
+    const [audio, source] = await Promise.all([
+      loadAudio(),
+      resolveTrackSource(t.file),
+    ])
     if (token !== generation || !foreground) return
-    await setAudioModeAsync({
+    await audio.setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: false,
       interruptionMode: 'doNotMix',
     })
-    if (token !== generation) return
-    const p = createAudioPlayer(t.file, { updateInterval: 250 })
+    if (token !== generation || !foreground) return
+    // iOS 端显式激活音频会话，确保音频硬件异常立刻暴露且不受先前反激活状态影响。
+    if (typeof audio.setIsAudioActiveAsync === 'function') {
+      await audio.setIsAudioActiveAsync(true)
+    }
+    if (token !== generation || !foreground) return
+    // iOS 启用 keepAudioSessionActive，避免切歌或短暂缓冲时触发 100ms 延迟反激活误停新曲目；
+    // 退后台与关闭播放条通过 dispose()->release() 自动回收会话。
+    const p = audio.createAudioPlayer(source, {
+      updateInterval: 250,
+      keepAudioSessionActive: Platform.OS === 'ios',
+    })
     engine = p
     let started = false
     const ready = async () => {
@@ -204,11 +255,18 @@ async function start(position = 0, failedCount = 0) {
         p.play()
         set({ loading: false })
       } catch {
+        recordFault('audioSession')
         fail()
       }
     }
     p.addListener('playbackStatusUpdate', (status) => {
       if (token !== generation) return
+      // 原生加载或播放失败时 isLoaded 通常为 false，必须优先于 !isLoaded 拦截以即时熔断。
+      if (status.error) {
+        recordFault('audioSession')
+        fail()
+        return
+      }
       if (status.didJustFinish) {
         step(1, true)
         return
@@ -223,10 +281,14 @@ async function start(position = 0, failedCount = 0) {
       }
       const paused = before.playing && !status.playing
       // 原生播放器切换缓冲区时可能短暂返回无效时间，保留最近有效进度。
-      const duration = Number.isFinite(status.duration) && status.duration > 0
-        ? status.duration : before.duration
-      const position = Number.isFinite(status.currentTime) && status.currentTime >= 0
-        ? status.currentTime : before.position
+      const duration =
+        Number.isFinite(status.duration) && status.duration > 0
+          ? status.duration
+          : before.duration
+      const position =
+        Number.isFinite(status.currentTime) && status.currentTime >= 0
+          ? status.currentTime
+          : before.position
       set({
         position: duration > 0 ? Math.min(position, duration) : position,
         duration,
@@ -237,8 +299,16 @@ async function start(position = 0, failedCount = 0) {
     deadline = setTimeout(() => {
       if (token === generation && get().loading) fail()
     }, 8000)
+    // 防御同步失败：若底层在注册监听前已进入失败态，立即熔断而非苦等超时。
+    const initial = p.currentStatus
+    if (initial?.error || initial?.playbackState === 'failed') {
+      recordFault('audioSession')
+      fail()
+      return
+    }
     if (p.isLoaded) void ready()
   } catch {
+    recordFault('audioSession')
     fail()
   }
 }
@@ -354,9 +424,31 @@ export function toggle() {
     return
   }
   if (state.playing) {
-    engine.pause()
+    try {
+      engine.pause()
+    } catch {
+      recordFault('audioSession')
+    }
+    // iOS 原生 pause() 不会主动派发一次状态事件，立即同步暂停态避免按钮滞留或再次点按误判。
+    set({ playing: false })
     checkpoint()
-  } else engine.play()
+    return
+  }
+  const currentStatus = engine.currentStatus
+  if (
+    !engine.isLoaded ||
+    currentStatus?.error ||
+    currentStatus?.playbackState === 'failed'
+  ) {
+    void start(state.position)
+    return
+  }
+  try {
+    engine.play()
+  } catch {
+    recordFault('audioSession')
+    void start(state.position)
+  }
 }
 /** 主动关闭首页迷你播放条：立即停止播放并释放音频实例，同时持久化隐藏态直至用户再次播放。 */
 export function dismiss() {

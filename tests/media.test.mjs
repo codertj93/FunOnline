@@ -27,13 +27,16 @@ const adapters = {
   },
   'expo-audio': {
     setAudioModeAsync: async () => {},
-    createAudioPlayer(id) {
-      rejectSource?.(id)
+    setIsAudioActiveAsync: async () => {},
+    createAudioPlayer(id, options) {
+      rejectSource?.(id, options)
       const p = {
         id,
+        options,
         isLoaded: true,
         position: 0,
         playing: false,
+        currentStatus: { playbackState: 'readyToPlay', error: null },
         play() {
           this.playing = true
         },
@@ -400,5 +403,92 @@ test('T05 T07 · 换列表保留当前曲目和进度，异常时间不能污染
     assert.equal(m.useSession.getState().position, 36)
   } finally {
     unmount()
+  }
+})
+
+test('T07 · 原生 status.error 即时熔断不卡超时，暂停即刻同步且失效实例自动重建', async () => {
+  const platform = adapters['react-native'].Platform
+  const previous = { ...platform }
+  Object.assign(platform, { OS: 'ios' })
+  const m = await import('../src/platform/player.ts?nativeError')
+  const unmount = m.mountPlayer()
+  try {
+    m.play(['a', 'b'], 0)
+    await tick()
+    const first = engines.at(-1)
+    assert.equal(first.options?.keepAudioSessionActive, true)
+    // 未加载完成时上报原生错误，必须立即切换下一首而非等待 8 秒超时。
+    first.emit({ isLoaded: false, playing: false, error: 'The operation could not be completed' })
+    await tick()
+    assert.equal(first.released, true)
+    const second = engines.at(-1)
+    assert.equal(second.id, 'b')
+    assert.equal(m.current(m.useSession.getState()).id, 'b')
+
+    // 正常播放后点击暂停应立刻同步 playing=false，避免 iOS pause() 无状态回调导致按钮卡死。
+    second.emit({ isLoaded: true, playing: true, currentTime: 5, duration: 36 })
+    assert.equal(m.useSession.getState().playing, true)
+    m.toggle()
+    assert.equal(second.playing, false)
+    assert.equal(m.useSession.getState().playing, false)
+
+    // 暂停期间若底层原生实例失效，再次点按播放必须自动重建引擎从断点续播。
+    second.isLoaded = false
+    second.currentStatus = { playbackState: 'failed', error: 'reset' }
+    m.toggle()
+    await tick()
+    const recovered = engines.at(-1)
+    assert.notEqual(recovered, second)
+    assert.equal(recovered.id, 'b')
+    assert.equal(recovered.position, 5)
+    assert.equal(recovered.playing, true)
+
+    // 队列末尾曲目也报原生错误时，立刻进入 failed 态并停止转圈。
+    recovered.emit({ isLoaded: false, playing: false, error: 'device error' })
+    await tick()
+    const retryA = engines.at(-1)
+    assert.equal(retryA.id, 'a')
+    retryA.emit({ isLoaded: false, playing: false, error: 'device error' })
+    await tick()
+    assert.equal(m.useSession.getState().failed, true)
+    assert.equal(m.useSession.getState().loading, false)
+    assert.equal(m.useSession.getState().playing, false)
+  } finally {
+    unmount()
+    Object.assign(platform, previous)
+  }
+})
+
+test('T07 · 本地打包音频优先解析为磁盘 file:// URI，Android 原生资源安全回落', async () => {
+  const platform = adapters['react-native'].Platform
+  const previous = { ...platform }
+  const savedFile = tracks[0].file
+  const m = await import('../src/platform/player.ts?assetResolve')
+  const unmount = m.mountPlayer()
+  try {
+    tracks[0].file = 101
+    // iOS 应解析为本地 file:// 缓存地址并保持音频会话活跃
+    Object.assign(platform, { OS: 'ios' })
+    embedded = 'file:///cache/ExponentAsset-track.m4a'
+    m.play(['a'], 0)
+    await tick()
+    const iosEngine = engines.at(-1)
+    assert.deepEqual(iosEngine.id, { uri: 'file:///cache/ExponentAsset-track.m4a' })
+    assert.equal(iosEngine.options?.keepAudioSessionActive, true)
+
+    // Android 预览/正式包返回 file:///android_res/ 时回落原始资源 ID 且不强占会话
+    m.dismiss()
+    Object.assign(platform, { OS: 'android' })
+    embedded = 'file:///android_res/raw/assets_mock_audio_0'
+    m.play(['a'], 0)
+    await tick()
+    const androidEngine = engines.at(-1)
+    assert.equal(androidEngine.id, 101)
+    assert.equal(androidEngine.options?.keepAudioSessionActive, false)
+  } finally {
+    unmount()
+    tracks[0].file = savedFile
+    embedded = undefined
+    Object.assign(platform, previous)
   }
 })

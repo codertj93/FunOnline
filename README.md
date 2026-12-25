@@ -18,7 +18,7 @@
 
 | Android 预览版扫码下载 | 安装说明 |
 | :---: | --- |
-| <img src="docs/screenshots/android-download-qr.png" width="160" height="160" alt="随身画报 Android 预览版蒲公英下载二维码" /> | **应用名称**：随身画报（`app.funonline.preview`）<br />**构建类型**：Android 独立离线预览版（无需 Metro · 134 MB）<br />**在线下载**：[https://www.pgyer.com/suishenhuabao](https://www.pgyer.com/suishenhuabao)<br />**安装提示**：手机浏览器扫码或点击链接下载 APK，首次安装需允许「安装未知来源应用」；iOS 暂需通过本地 Xcode 模拟器或真机编译运行。 |
+| <img src="docs/screenshots/android-download-qr.png" width="160" height="160" alt="随身画报 Android 预览版蒲公英下载二维码" /> | **应用名称**：随身画报（`app.funonline.preview`）<br />**当前版本**：v0.1.0 · Build 2（Android 独立离线预览版 · 无需 Metro · 134 MB · 2026-12-25 更新）<br />**在线下载**：[https://www.pgyer.com/suishenhuabao](https://www.pgyer.com/suishenhuabao)<br />**安装提示**：手机浏览器扫码或点击链接下载 APK，首次安装需允许「安装未知来源应用」；iOS 暂需通过本地 Xcode 模拟器或真机编译运行。 |
 
 ## 应用预览
 
@@ -120,7 +120,7 @@ npm run android -- --no-bundler
 
 ### 快速打包 Android 安装包（APK）
 
-双击 [打包Android安装包.command](scripts/dev/打包Android安装包.command) 或在终端执行以下命令，按 `preview` 变体编译独立离线 Release APK（`app.funonline.preview`，无需 Metro 即可直接安装运行），产物会自动归档至被 Git 忽略的 `dist/apk/` 目录并在 Finder 中定位，便于自行手动上传分发：
+双击 [打包Android安装包.command](scripts/dev/打包Android安装包.command) 或在终端执行以下命令，按 `preview` 变体编译独立离线 Release APK（`app.funonline.preview`，无需 Metro 即可直接安装运行），产物会自动归档至被 Git 忽略的 `dist/apk/` 目录并自动清理旧包（本地最多仅保留最新 1 份 APK），同时在 Finder 中定位，便于自行手动上传分发：
 
 ```sh
 # 快速增量打包（已匹配 preview 原生目录时跳过 prebuild）
