@@ -32,6 +32,9 @@ ${grooves}
 <circle cx="150" cy="150" r="86" fill="#0e1012" stroke="#464747" stroke-width=".8"/>
 </svg>`
 
+// 停靠时给唱头侧面的提杆留出空间，避免窄屏右缘裁切。
+const restingAngle = -12
+
 const arm = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 230">
 <defs>
   <linearGradient id="steel">
@@ -73,9 +76,9 @@ export function Turntable({ id, src, active, diameter }: {
   active: boolean
   diameter: number
 }) {
-  const angle = useSharedValue(-19)
+  const angle = useSharedValue(restingAngle)
   useEffect(() => {
-    angle.set(withTiming(active ? 7 : -19, {
+    angle.set(withTiming(active ? 7 : restingAngle, {
       duration: active ? 540 : 390,
       easing: Easing.inOut(Easing.cubic),
       reduceMotion: ReduceMotion.System,

@@ -5,7 +5,7 @@
  * 确保在色觉障碍或高对比度场景下仍可通过图形形状清晰区分选中状态（T11）。
  */
 import Svg, { Path } from 'react-native-svg'
-import { paths, type IconName } from './iconPaths'
+import { paths, iconWeight, type IconName } from './iconPaths'
 
 type Props = {
   size: number
@@ -14,7 +14,7 @@ type Props = {
   strokeWidth?: number
 }
 function icon(name: IconName) {
-  function Glyph({ size, color, active = false, strokeWidth = 1.8 }: Props) {
+  function Glyph({ size, color, active = false, strokeWidth = iconWeight(name,size) }: Props) {
     const { ink, line } = paths(name, active)
     return (
       <Svg
@@ -59,6 +59,9 @@ export const Pause = icon('Pause')
 export const Play = icon('Play')
 export const Privacy = icon('Privacy')
 export const Profile = icon('Profile')
+export const Repeat = icon('Repeat')
+export const RepeatOne = icon('RepeatOne')
+export const Shuffle = icon('Shuffle')
 export const QueueIcon = icon('Queue')
 export const RecordDisc = icon('RecordDisc')
 export const Search = icon('Search')

@@ -7,10 +7,16 @@ export function shouldDismiss(distance: number, velocity: number, height: number
     (distance >= 36 && velocity >= 850))
 }
 
-/** 将捏合起点对应的图像坐标投影到新焦点，限制平移以免露出画布外侧。 */
-export function focalOffset(size: number, initial: number, offset: number, focal: number, ratio: number, zoom: number) {
+/** 图片内接时，信箱留白不属于内容，放大后仍未填满的轴禁止平移。 */
+export function panLimit(viewport: number, content: number, zoom: number) {
   'worklet'
-  const limit = size * (zoom - 1) / 2
+  return Math.max(0, (content * zoom - viewport) / 2)
+}
+
+/** 将捏合起点对应的图像坐标投影到新焦点，限制平移以免露出画布外侧。 */
+export function focalOffset(size: number, initial: number, offset: number, focal: number, ratio: number, zoom: number, content = size) {
+  'worklet'
+  const limit = panLimit(size, content, zoom)
   const value = focal - size / 2 - (initial - size / 2 - offset) * ratio
   return Math.min(limit, Math.max(-limit, value))
 }

@@ -1,12 +1,12 @@
 /**
- * 四栏主导航布局（壁纸 / 资讯 / 乐库 / 我的 · 适配 iOS 26 悬浮液态玻璃底栏）
+ * 四栏主导航布局（画报 / 阅读 / 乐库 / 我的 · 适配 iOS 26 悬浮液态玻璃底栏）
  *
  * 设计与双端兼容细节：
  * - 底栏采用悬浮胶囊（position: 'absolute'）凌驾于滚动内容之上，使列表内容在 iOS 26 原生
  *   Liquid Glass 下自然流动并产生真实玻璃折射；
- * - 选中态使用 UI 线程弹簧滑动透镜（Reanimated 4）+ 松绿实心自定义矢量图标，不单靠颜色区分（T11）；
+ * - 选中态使用 UI 线程弹簧滑动透镜（Reanimated 4）+ 橙红实心自定义矢量图标，不单靠颜色区分（T11）；
  * - 全局唯一迷你播放条（Mini）统一托管于底栏正上方，避免四栈重复挂载与切栏跳动；
- * - 仅在四个一级首页（壁纸 / 资讯 / 乐库 / 我的）展示紧凑端悬浮底栏与迷你播放条，推入任意子页面时
+ * - 仅在四个一级首页（画报 / 阅读 / 乐库 / 我的）展示紧凑端悬浮底栏，画报将播放入口整合在页内，推入任意子页面时
  *   同步收起底栏与播放栏并重新上报底部实测高度（对标 iOS hidesBottomBarWhenPushed）；宽屏侧栏（rail）
  *   与折叠半折（split）保留持久导航锚点；
  * - 呼出软键盘时自动收起悬浮底栏，避免遮挡搜索框与意见反馈输入框。
@@ -70,12 +70,13 @@ function FloatingTabBar({
   const report = useReportDock()
   const pathname = usePathname()
   const segments = useSegments()
+  const onCover = pathname === '/' && !rail && !split
   const hasMini = useSession((st) => st.ids.length > 0 && !st.dismissed)
   const onRootTab = !isNestedSubRoute(segments, pathname)
   // 紧凑屏进入二级子页时隐藏底部四栏 TabBar；宽屏侧栏（rail）与半折分区（split）保持持久导航
   const showNav = onRootTab || rail || Boolean(split)
   // 进入任意子页面或用户主动关闭播放栏时同步隐藏悬浮迷你播放条
-  const showMini = onRootTab && hasMini
+  const showMini = onRootTab && hasMini && pathname !== '/'
   const dockEmpty = !split && !showNav && !showMini
   const noBottomDock = dockEmpty || Boolean(split) || (rail && !showMini)
   const book = split?.axis === 'vertical'
@@ -167,6 +168,7 @@ function FloatingTabBar({
         <LiquidSurface
           isInteractive
           glassStyle="regular"
+          dark={onCover}
           style={{
             width: '100%',
             maxWidth: 460,
@@ -174,8 +176,9 @@ function FloatingTabBar({
             borderCurve: 'continuous',
             boxShadow:
               Platform.OS === 'ios'
-                ? '0 10px 30px rgba(12, 33, 27, 0.14)'
-                : '0 6px 20px rgba(12, 33, 27, 0.12)',
+                ? '0 10px 30px rgba(22, 30, 41, 0.14)'
+                : undefined,
+            elevation: Platform.OS === 'android' ? 5 : undefined,
           }}
         >
           <View
@@ -201,11 +204,11 @@ function FloatingTabBar({
                     borderRadius: 26,
                     overflow: 'hidden',
                     backgroundColor:
-                      Platform.OS === 'ios'
-                        ? 'rgba(17, 86, 67, 0.13)'
+                      onCover ? 'rgba(255,255,255,0.14)' : Platform.OS === 'ios'
+                        ? 'rgba(174, 60, 21, 0.1)'
                         : c.soft,
                     borderWidth: StyleSheet.hairlineWidth,
-                    borderColor: 'rgba(17, 86, 67, 0.14)',
+                    borderColor: 'rgba(174, 60, 21, 0.09)',
                   },
                   lensStyle,
                 ]}
@@ -216,7 +219,7 @@ function FloatingTabBar({
               const tab = sections.find((item) => item.name === route.name)
               if (!tab) return null
               const focused = index === state.index
-              const color = focused ? c.green : c.muted
+              const color = onCover ? (focused?'#FFAB81':'#FFFFFF') : focused ? c.green : c.muted
               return (
                 <Pressable
                   key={route.key}

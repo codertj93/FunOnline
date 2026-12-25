@@ -1,21 +1,7 @@
-/**
- * 乐库与全局音频播放器页面集合（M1 推荐/流行/曲风/歌单 · M2 全屏播放器/迷你条/播放队列）
- *
- * 视觉与交互设计：
- * - 热门首推采用实体黑胶封套卡 + 播放态 UI 线程微动旋转；
- * - 迷你播放条（Mini）在四栏共享布局中全局仅挂载一次，顶部嵌入实时进度细线；
- * - 全屏播放器采用深邃松绿层次背景、可调节进度滑杆、青柠主控键、循环模式即时切换与中断恢复引导；
- * - 播放进度独立在 Progress 与 MiniProgress 内部订阅，避免整页随 4Hz 进度重绘。
- */
+/** M1–M2 · 乐库、歌单、唱片与迷你播放条。进度由独立叶组件订阅，避免每次音频回调重绘列表。 */
 import { usePane } from '@/ui/Window'
-import { useState, type ReactNode } from 'react'
-import {
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import { router, useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
@@ -23,17 +9,21 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Slider from '@react-native-community/slider'
 import {
   ChevronDown,
+  ChevronRight,
   Close,
   SkipForward,
   SkipBack,
   Play,
   Pause,
   QueueIcon,
+  Repeat,
+  RepeatOne,
+  Shuffle,
   Wave,
   Retry,
   MusicNotes,
 } from '@/ui/icons'
-import { art, lists, popTracks, tracks, useCatalog } from '@/data/catalog'
+import { art, lists, tracks, useCatalog } from '@/data/catalog'
 import { noFeed, selectScenario } from '@/data/scenarios'
 import {
   useSession,
@@ -44,6 +34,8 @@ import {
   toggle,
   dismiss,
   current,
+  prepare,
+  useRecentSongs,
 } from '@/platform/player'
 import {
   s,
@@ -61,186 +53,212 @@ import { Feed, useScrollAnchor } from '@/ui/Feed'
 import { tapSelection } from '@/ui/haptics'
 import { LiquidSurface } from '@/ui/Glass'
 import { EditorialLoader, SpinningDisc, SpringPressable } from '@/ui/Motion'
-import { toast } from '@/ui/Overlay'
 import { Turntable } from '@/ui/Turntable'
 import { DiscFace, Record as RecordArtwork, Sleeve } from '@/ui/Record'
 import { w } from '@/ui/words'
 import { ScenarioNotice, useScenario } from '../Scenarios'
-import { PopHeader, PopRow } from './Pop'
+import { ArtistLinks } from './Pop'
+import { SegmentSwipe } from '@/ui/SegmentSwipe'
+import { editionCopy } from '../editionCopy'
+import { editionTracks, useIssueIndex } from '@/data/editions'
+import { musicCopy as copy } from './copy'
+import { Queue } from './Queue'
 import { back, Gone, Like } from '../library/shared'
 
 function playlist(id: string) {
   router.push({ pathname: '/music/playlist/[id]', params: { id } })
 }
 
-/** 乐库主栏目（热门 / 流行 / 曲风） */
+const allSongs = [
+  ...editionTracks,
+  ...tracks.map((t) => t.id).filter((id) => !editionTracks.includes(id)),
+]
+
+/** 推荐、曲库与最近收听保有独立滚动位置。只在点选曲目时建立队列，听过一首歌不重排当前快照。 */
 export function Music() {
   const [index, set] = useState(0)
   const mode = useScenario()
-  const pop = index === 1
   const anchor = useScrollAnchor(index)
   const q = useCatalog('lists')
-  const items = q.data ?? []
-  const main = noFeed(mode) ? undefined : items[0]
+  const history = useRecentSongs()
+  const active = useSession((state) =>
+    state.dismissed ? undefined : current(state),
+  )
+  const playing = useSession((state) => state.playing)
+  const issue = useIssueIndex()
+  const featured = tracks.find((t) => t.id === editionTracks[issue])
+  const ids = index === 0 ? editionTracks : index === 1 ? allSongs : history
+  const empty = noFeed(mode)
+  const interrupted = mode === 'audio'
   const { fontScale } = usePane()
-
+  const title = editionCopy.covers[issue]
+  function listen(i: number) {
+    play(ids, i)
+    router.push('/player')
+  }
   return (
-    <Feed<(typeof lists)[number] | (typeof popTracks)[number]>
-      navigation={
-        <HomeBar
-          title={w.tabs[2]}
-          action={
-            <Icon
-              icon={QueueIcon}
-              surface
-              label={w.queue}
-              onPress={() => router.push('/queue')}
-            />
-          }
-        >
-          <Segments active={index} items={w.music} select={set} />
-        </HomeBar>
-      }
-      items={noFeed(mode) ? [] : pop ? popTracks : items.slice(index ? 0 : 1)}
-      keyOf={(t) => t.id}
-      gap={12}
-      footer={
-        noFeed(mode) ? null : (
-          <Text style={[s.caption, { textAlign: 'center', paddingTop: 6 }]}>
-            {pop ? w.pop.credit : w.sample}
-          </Text>
-        )
-      }
-      render={(t, row) => !('ids' in t) ? (
-        <PopRow track={t} index={row} interrupted={mode === 'audio'} />
-      ) : (
-        <Card>
-          <View
-            style={[
-              s.row,
-              { paddingHorizontal: 14, paddingVertical: 12, gap: 12 },
-            ]}
+    <SegmentSwipe count={copy.tabs.length} index={index} onChange={set}>
+      <Feed<string>
+        navigation={
+          <HomeBar
+            title={w.tabs[2]}
+            action={
+              <Icon
+                icon={QueueIcon}
+                surface
+                label={copy.queue}
+                onPress={() => router.push('/queue')}
+              />
+            }
           >
+            <Segments active={index} items={copy.tabs} select={set} />
+          </HomeBar>
+        }
+        items={empty ? [] : index === 0 ? ids.slice(0, 4) : ids}
+        keyOf={(id) => id}
+        gap={0}
+        anchor={anchor}
+        refresh={q.refetch}
+        loading={q.isFetching}
+        render={(id, i) => {
+          const t = tracks.find((t) => t.id === id)
+          if (!t) return null
+          const selected = active?.id === id
+          const caption = selected
+            ? playing
+              ? w.now
+              : w.paused
+            : (t.artist ?? w.artist)
+          return (
+            <View style={[s.row, s.rule, { paddingVertical: 11 }]}>
+              <Tap
+                label={w.play + ' ' + t.title + ' ' + caption}
+                disabled={interrupted}
+                onPress={() => listen(i)}
+                style={[s.row, { flex: 1, gap: 13, minHeight: 52 }]}
+              >
+                <View
+                  style={{
+                    width: 56,
+                    borderRadius: 28,
+                    overflow: 'hidden',
+                    backgroundColor: c.dark,
+                    padding: 4,
+                  }}
+                >
+                  <View style={{ borderRadius: 24, overflow: 'hidden' }}>
+                    <Sleeve id={id} src={art[t.pic]} />
+                  </View>
+                </View>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={[s.label, selected && { color: c.green }]}>
+                    {t.title}
+                  </Text>
+                  <Text style={s.caption}>
+                    {caption} · {time(t.seconds)}
+                  </Text>
+                </View>
+              </Tap>
+              <Like kind="tracks" id={id} />
+            </View>
+          )
+        }}
+        footer={
+          !empty && index !== 2 ? (
+            <View style={{ gap: 14 }}>
+              <ArtistLinks offline={mode === 'offline'} />
+              <Text style={s.caption}>{w.pop.credit}</Text>
+              {index === 0 ? (
+                <>
+                  <Text style={s.section}>{copy.playlists}</Text>
+                  {(q.data ?? []).map((t) => (
+                    <Tap
+                      key={t.id}
+                      label={t.genre}
+                      style={[s.row, s.rule, { minHeight: 64, gap: 14 }]}
+                      onPress={() => playlist(t.id)}
+                    >
+                      <View style={{ width: 48 }}>
+                        <Sleeve id={t.id} src={art[t.pic]} />
+                      </View>
+                      <Text style={[s.label, { flex: 1 }]}>{t.genre}</Text>
+                      <Text style={s.caption}>{t.title}</Text>
+                    </Tap>
+                  ))}
+                </>
+              ) : null}
+            </View>
+          ) : null
+        }
+      >
+        <ScenarioNotice />
+        {!empty && index === 0 && featured ? (
+          <View style={{ gap: 16 }}>
             <Tap
-              label={`${t.title} ${t.genre}`}
-              onPress={() => playlist(t.id)}
+              label={w.play + ' ' + featured.title}
+              disabled={interrupted}
               style={[
                 s.row,
                 {
-                  flex: 1,
-                  gap: 14,
-                  alignItems: fontScale > 1.5 ? 'flex-start' : 'center',
+                  gap: 20,
+                  paddingVertical: 14,
                   flexDirection: fontScale > 1.5 ? 'column' : 'row',
                 },
               ]}
+              onPress={() => listen(issue)}
             >
-              <View style={{ width: 62 }}>
-                <Sleeve id={t.id} src={art[t.pic]} />
+              <View style={{ width: '48%', maxWidth: 225 }}>
+                <RecordArtwork id={featured.id} src={art[featured.pic]} />
               </View>
-              <View style={{ flexShrink: 1, gap: 5 }}>
-                <Text style={s.label}>{index ? t.genre : t.title}</Text>
-                <Text style={s.caption}>
-                  {index ? t.title : t.genre}　·　{t.ids.length} {w.count}
+              <View style={{ gap: 5, flexShrink: 1 }}>
+                <Text style={[s.eyebrow, { color: c.green }]}>
+                  VOL. {String(issue + 1).padStart(2, '0')}
                 </Text>
+                <Text style={s.feature}>{title}</Text>
+                <Text style={s.caption}>{copy.issue}</Text>
+                <View style={[s.row, { gap: 6, marginTop: 5 }]}>
+                  <Play active size={15} color={c.green} />
+                  <Text style={[s.label, { color: c.green }]}>{w.play}</Text>
+                </View>
               </View>
             </Tap>
-            <SpringPressable
-              label={`${w.play} ${t.title}`}
-              haptic
-              scaleTo={0.92}
-              onPress={() => {
-                play(t.ids, 0)
-                router.push('/player')
-              }}
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                backgroundColor: c.soft,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Play size={17} color={c.green} active />
-            </SpringPressable>
-          </View>
-        </Card>
-      )}
-      anchor={anchor}
-      refresh={pop ? undefined : q.refetch}
-      loading={q.isFetching}
-    >
-      <ScenarioNotice />
-      {pop && !noFeed(mode) && <PopHeader offline={mode === 'offline'} interrupted={mode === 'audio'} />}
-      {!pop && !noFeed(mode) && !main ? (
-        <Empty icon={MusicNotes} title={w.noMedia} />
-      ) : null}
-      {!index && main ? (
-        <>
-          <Card style={{ padding: 16, gap: 16 }}>
-            <SpringPressable
-              label={main.title}
-              scaleTo={0.985}
-              onPress={() => playlist(main.id)}
-            >
-              <RecordArtwork id={main.id} src={art[main.pic]} />
-            </SpringPressable>
-            <View style={[s.row, { gap: 12 }]}>
+            <View style={s.spread}>
+              <Text style={s.section}>{copy.collection}</Text>
               <Tap
-                label={main.title}
-                onPress={() => playlist(main.id)}
-                style={{ flex: 1, gap: 6 }}
+                label={copy.tabs[1]}
+                onPress={() => set(1)}
+                style={[s.row, { gap: 4, minHeight: 44 }]}
               >
-                <Badge text={main.genre} />
-                <Text style={s.feature}>{main.title}</Text>
-                <Text style={s.caption}>
-                  {w.artist}　·　{main.ids.length} {w.count}
+                <Text style={[s.label, { color: c.green }]}>
+                  {copy.all(allSongs.length)}
                 </Text>
+                <ChevronRight size={16} color={c.green} />
               </Tap>
-              <SpringPressable
-                label={`${w.playAll} ${main.title}`}
-                haptic
-                scaleTo={0.92}
-                onPress={() => {
-                  play(main.ids, 0)
-                  router.push('/player')
-                }}
-                style={{
-                  width: 54,
-                  height: 54,
-                  borderRadius: 27,
-                  backgroundColor: c.green,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  boxShadow: '0 6px 16px rgba(17, 86, 67, 0.28)',
-                }}
-              >
-                <Play size={20} color={c.white} active />
-              </SpringPressable>
             </View>
-          </Card>
-          <Text style={[s.section, { marginTop: 4 }]}>{w.daily}</Text>
-        </>
-      ) : null}
-    </Feed>
+          </View>
+        ) : null}
+        {!empty && index === 2 && !history.length ? (
+          <Empty icon={MusicNotes} title={copy.historyEmpty} />
+        ) : null}
+      </Feed>
+    </SegmentSwipe>
   )
 }
 
-/** 曲目列表组件（歌单详情与播放队列共用） */
+/** 曲目列表组件（歌单详情） */
 export function Rows({
   ids,
-  queue = false,
   children,
 }: {
   ids: string[]
-  queue?: boolean
   children: ReactNode
 }) {
-  const active = useSession(current)
+  const active = useSession((state) =>
+    state.dismissed ? undefined : current(state),
+  )
   return (
     <Feed<string>
       items={ids}
-      bottom={queue}
       gap={0}
       keyOf={(id) => id}
       render={(id, i) => {
@@ -265,8 +283,7 @@ export function Rows({
               disabled={!t}
               onPress={() => {
                 play(ids, i)
-                if (queue) back()
-                else router.push('/player')
+                router.push('/player')
               }}
             >
               <Text
@@ -283,9 +300,7 @@ export function Rows({
                 {String(i + 1).padStart(2, '0')}
               </Text>
               <View style={{ flex: 1, gap: 2 }}>
-                <Text
-                  style={[s.label, { color: isCurrent ? c.green : c.ink }]}
-                >
+                <Text style={[s.label, { color: isCurrent ? c.green : c.ink }]}>
                   {t?.title ?? w.missing}
                 </Text>
                 <Text style={s.caption}>{t?.artist ?? w.artist}</Text>
@@ -356,7 +371,7 @@ function Toggle({ large = false }: { large?: boolean }) {
   const interrupted = scenarioMode === 'audio'
   const failed = useSession((s) => s.failed) || interrupted
   const Glyph = failed ? Retry : playing ? Pause : Play
-  const size = large ? 70 : 40
+  const size = large ? 74 : 44
   const color = large ? c.dark : c.white
 
   return (
@@ -378,7 +393,7 @@ function Toggle({ large = false }: { large?: boolean }) {
         backgroundColor: large ? c.lime : 'rgba(255,255,255,0.1)',
         alignItems: 'center',
         justifyContent: 'center',
-        boxShadow: large ? '0 8px 24px rgba(216, 250, 118, 0.25)' : undefined,
+        boxShadow: large ? '0 8px 24px rgba(255, 145, 86, 0.25)' : undefined,
       }}
     >
       {busy ? (
@@ -386,7 +401,7 @@ function Toggle({ large = false }: { large?: boolean }) {
           size={large ? 24 : 18}
           color={color}
           trackColor={
-            large ? 'rgba(12, 33, 27, 0.2)' : 'rgba(255, 255, 255, 0.22)'
+            large ? 'rgba(24, 32, 42, 0.2)' : 'rgba(255, 255, 255, 0.22)'
           }
         />
       ) : (
@@ -402,7 +417,8 @@ function MiniProgressBar() {
   const position = useSession((s) => s.position)
   const duration = useSession((s) => s.duration)
   const total = duration > 0 ? duration : (t?.seconds ?? 0)
-  const pct = total > 0 ? Math.min(100, Math.max(0, (position / total) * 100)) : 0
+  const pct =
+    total > 0 ? Math.min(100, Math.max(0, (position / total) * 100)) : 0
   return (
     <View
       style={{
@@ -445,19 +461,23 @@ export function Mini() {
       <LiquidSurface
         dark
         glassStyle="regular"
-        tintColor="rgba(12, 33, 27, 0.84)"
+        tintColor="rgba(24, 32, 42, 0.84)"
         style={{
           width: '100%',
           maxWidth: 460,
-          borderRadius: 22,
+          borderRadius: 32,
           borderCurve: 'continuous',
-          boxShadow: '0 8px 24px rgba(12, 33, 27, 0.24)',
+          boxShadow:
+            Platform.OS === 'ios'
+              ? '0 8px 24px rgba(24, 32, 42, 0.24)'
+              : undefined,
+          elevation: Platform.OS === 'android' ? 6 : undefined,
         }}
       >
         {/* 内层裁剪进度细线圆角，外层 LiquidSurface 不设 overflow 以保留 iOS 26 原生边缘高光 */}
         <View
           style={{
-            borderRadius: 22,
+            borderRadius: 32,
             borderCurve: 'continuous',
             overflow: 'hidden',
           }}
@@ -478,10 +498,17 @@ export function Mini() {
             <Tap
               label={`${w.player} ${t.title}`}
               onPress={() => router.push('/player')}
-              style={[s.row, { flex: 1, minHeight: 44, gap: 10, paddingRight: 4 }]}
+              style={[
+                s.row,
+                { flex: 1, minHeight: 44, gap: 10, paddingRight: 4 },
+              ]}
             >
               {!compact ? (
-                <SpinningDisc key={t.id} active={playing && !failed && !loading} style={{ width: 40 }}>
+                <SpinningDisc
+                  key={t.id}
+                  active={playing && !failed && !loading}
+                  style={{ width: 40 }}
+                >
                   <DiscFace compact id={t.id} src={art[t.pic]} />
                 </SpinningDisc>
               ) : null}
@@ -500,36 +527,26 @@ export function Mini() {
                       { color: failed ? c.lime : 'rgba(255,255,255,0.72)' },
                     ]}
                   >
-                    {failed ? w.error : t.artist ?? w.artist}
+                    {failed ? w.error : (t.artist ?? w.artist)}
                   </Text>
                 ) : null}
               </View>
             </Tap>
             <Toggle />
-            <SpringPressable
-              label={w.skip}
-              haptic
-              scaleTo={0.9}
-              onPress={() => {
-                if (scenarioMode === 'audio') selectScenario('normal')
-                step(1)
-              }}
-              style={{
-                width: 38,
-                height: 44,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <SkipForward size={18} color="rgba(255,255,255,0.92)" active />
-            </SpringPressable>
+            <Icon
+              icon={QueueIcon}
+              label={copy.queue}
+              color={c.white}
+              size={20}
+              onPress={() => router.push('/queue')}
+            />
             <SpringPressable
               label={w.dismissMini}
               haptic
               scaleTo={0.9}
               onPress={dismiss}
               style={{
-                width: 36,
+                width: 44,
                 height: 44,
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -564,44 +581,62 @@ function Progress() {
   const currentPos = Math.min(drag ?? position, total || 1)
   // AAC 容器保留毫秒精度。显示时长与歌单统一取整，拖动定位仍使用原始秒数。
   const displayTotal = Math.round(total)
-  const displayTime = time(remaining ? Math.max(0, displayTotal - Math.floor(currentPos)) : displayTotal)
+  const displayTime = time(
+    remaining
+      ? Math.max(0, displayTotal - Math.floor(currentPos))
+      : displayTotal,
+  )
 
   return (
-    <View style={{ gap: 2 }} onLayout={({nativeEvent}) => {
-      const next = nativeEvent.layout.width
-      if (next !== trackWidth) {
-        set(null)
-        setTrackWidth(next)
-      }
-    }}>
-      {/* 避免 Fabric 在容器尚无宽度时测量原生滑块。 */}
-      {trackWidth > 0 ? <Slider
-        key={trackWidth}
-        style={{ height: 48, width: trackWidth }}
-        accessibilityLabel={w.progress}
-        minimumTrackTintColor={c.lime}
-        maximumTrackTintColor="rgba(255,255,255,0.22)"
-        thumbTintColor={c.white}
-        value={currentPos}
-        disabled={duration <= 0}
-        maximumValue={total || 1}
-        accessibilityValue={{
-          text: `${time(currentPos)} / ${time(displayTotal)}`,
-        }}
-        onValueChange={set}
-        onSlidingComplete={(v) => {
-          seek(v)
+    <View
+      style={{ gap: 2 }}
+      onLayout={({ nativeEvent }) => {
+        const next = nativeEvent.layout.width
+        if (next !== trackWidth) {
           set(null)
-        }}
-      /> : <View style={{height: 48}} />}
+          setTrackWidth(next)
+        }
+      }}
+    >
+      {/* 避免 Fabric 在容器尚无宽度时测量原生滑块。 */}
+      {trackWidth > 0 ? (
+        <Slider
+          key={trackWidth}
+          style={{ height: 48, width: trackWidth }}
+          accessibilityLabel={w.progress}
+          minimumTrackTintColor={c.lime}
+          maximumTrackTintColor="rgba(255,255,255,0.22)"
+          thumbTintColor={c.white}
+          value={currentPos}
+          disabled={duration <= 0}
+          maximumValue={total || 1}
+          accessibilityValue={{
+            text: `${time(currentPos)} / ${time(displayTotal)}`,
+          }}
+          onValueChange={set}
+          onSlidingComplete={(v) => {
+            seek(v)
+            set(null)
+          }}
+        />
+      ) : (
+        <View style={{ height: 48 }} />
+      )}
       <View style={s.spread}>
         <Text style={[s.caption, clockStyle]}>{time(currentPos)}</Text>
         <Tap
           label={`${remaining ? w.remaining : w.duration} ${displayTime}`}
-          onPress={() => setRemaining(value => !value)}
-          style={{ minHeight: 44, minWidth: 60, alignItems: 'flex-end', justifyContent: 'center' }}
+          onPress={() => setRemaining((value) => !value)}
+          style={{
+            minHeight: 44,
+            minWidth: 60,
+            alignItems: 'flex-end',
+            justifyContent: 'center',
+          }}
         >
-          <Text style={[s.caption, clockStyle]}>{remaining ? '−' + displayTime : displayTime}</Text>
+          <Text style={[s.caption, clockStyle]}>
+            {remaining ? '−' + displayTime : displayTime}
+          </Text>
         </Tap>
       </View>
     </View>
@@ -620,178 +655,261 @@ export function Player() {
   const { height, width, split, frame, fontScale } = usePane(true)
   const insets = useSafeAreaInsets()
 
+  const { seedId } = useLocalSearchParams<{ seedId?: string }>()
+  const ids = useSession((state) => state.ids)
+  const index = useSession((state) => state.order.index)
+  const ModeIcon = [Repeat, RepeatOne, Shuffle][mode]
+  // 单曲和随机没有确定的下一首，避免把列表中的下一行误报成下一首。
+  const next =
+    mode === 0 && ids.length > 1
+      ? tracks.find((track) => track.id === ids[(index + 1) % ids.length])
+      : undefined
+  const gutter = width < 360 ? 18 : 24
+  useLayoutEffect(() => {
+    if (typeof seedId === 'string')
+      prepare(editionTracks, editionTracks.indexOf(seedId))
+  }, [seedId])
   if (!t) return <Queue />
 
   const diameter = split
-    ? Math.min(split.before, height + frame.marginTop, width + frame.marginLeft) * 0.8
-    : Math.min(width - insets.left - insets.right - 70, height * 0.35, 410)
+    ? Math.min(
+        split.before,
+        height + frame.marginTop,
+        width + frame.marginLeft,
+      ) * 0.8
+    : Math.min(width - insets.left - insets.right - 70, height * 0.39, 410)
+  function skip(direction: 1 | -1) {
+    if (interrupted) selectScenario('normal')
+    step(direction)
+  }
+
+  // 仅在唱片区域识别左右滑动，不能抢占下方进度条的拖动。
   const disc = (
-    <Turntable
-      id={t.id}
-      src={art[t.pic]}
-      active={playing && !failed && !loading}
-      diameter={diameter}
-    />
+    <View style={{ width: '100%', height: diameter + 16 }}>
+      <SegmentSwipe
+        index={1}
+        count={3}
+        onChange={(next) => skip(next > 1 ? 1 : -1)}
+      >
+        <View style={{ flex: 1, justifyContent: 'center' }}>
+          <Turntable
+            id={t.id}
+            src={art[t.pic]}
+            active={playing && !failed && !loading}
+            diameter={diameter}
+          />
+        </View>
+      </SegmentSwipe>
+    </View>
   )
 
   // 冷启动只恢复曲目和位置，标题不能把暂停的快照播报为正在播放。
-  const status = failed ? w.playbackFailed : loading ? w.loadingTrack : playing ? w.now : w.paused
+  const status = failed
+    ? w.playbackFailed
+    : loading
+      ? w.loadingTrack
+      : playing
+        ? w.now
+        : w.paused
 
   return (
     <LinearGradient
-      colors={['#153C31', '#0C241D', '#071611']}
+      colors={['#445262', '#22272E', '#121315']}
       style={{ flex: 1 }}
     >
       <StatusBar style="light" />
-      {split ? <View style={[
-        {position: 'absolute', alignItems: 'center', justifyContent: 'center'},
-        split.axis === 'vertical'
-          ? {left: 0, width: split.before, height: '100%'}
-          : {top: 0, height: split.before, width: '100%'},
-      ]}>
-        {disc}
-      </View> : null}
-      <ScrollView
-        style={[frame, {flex: 1}]}
-        contentContainerStyle={{
-          flexGrow: 1,
-          gap: 16,
-          paddingTop: split?.axis === 'horizontal' ? 12 : insets.top + 8,
-          paddingBottom: Math.max(24, insets.bottom + 16),
-          paddingLeft: (width < 360 ? 18 : 24) + insets.left,
-          paddingRight: (width < 360 ? 18 : 24) + insets.right,
-          maxWidth: 640,
-          width: '100%',
-          alignSelf: 'center',
-          justifyContent: 'space-between',
-        }}
-      >
-        <View style={s.spread}>
-          <Icon
-            icon={ChevronDown}
-            surface
-            dark
-            color={c.white}
-            label={w.close}
-            onPress={back}
-          />
-          <View style={{ alignItems: 'center', gap: 2, flex: 1 }}>
-            <Text style={[s.eyebrow, { color: c.lime }]}>{w.playerHeading}</Text>
-            <Text style={[s.caption, { color: 'rgba(255,255,255,0.78)' }]}>
-              {interrupted ? w.audioInterrupted : status}
-            </Text>
-          </View>
-          <Icon
-            icon={QueueIcon}
-            surface
-            dark
-            label={w.queue}
-            onPress={() => router.push('/queue')}
-            color={c.white}
-          />
+      {split ? (
+        <View
+          style={[
+            {
+              position: 'absolute',
+              alignItems: 'center',
+              justifyContent: 'center',
+            },
+            split.axis === 'vertical'
+              ? { left: 0, width: split.before, height: '100%' }
+              : { top: 0, height: split.before, width: '100%' },
+          ]}
+        >
+          {disc}
         </View>
-
-        {!split && height >= 480 && fontScale < 1.8 ? disc : null}
-
-        <View style={{ gap: height < 480 ? 8 : 18 }}>
-          <View style={s.spread}>
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[s.feature, { color: c.white, fontSize: 26 }]}>
-                {t.title}
+      ) : null}
+      {/* 只滚动唱片与控制区，横屏或大字时始终可收起播放器、打开队列。 */}
+      <View
+        style={[
+          frame,
+          { flex: 1, paddingLeft: insets.left, paddingRight: insets.right },
+        ]}
+      >
+        <View
+          style={{
+            flex: 1,
+            width: '100%',
+            maxWidth: 640,
+            alignSelf: 'center',
+          }}
+        >
+          <View
+            style={[
+              s.spread,
+              {
+                paddingHorizontal: gutter,
+                paddingTop: split?.axis === 'horizontal' ? 8 : insets.top + 4,
+                paddingBottom: 8,
+              },
+            ]}
+          >
+            <Icon
+              icon={ChevronDown}
+              surface
+              dark
+              color={c.white}
+              label={w.close}
+              onPress={back}
+            />
+            <View style={{ alignItems: 'center', gap: 2, flex: 1 }}>
+              <Text style={[s.eyebrow, { color: c.lime }]}>
+                {copy.collection}
               </Text>
               <Text
                 style={[
-                  s.note,
-                  { color: failed ? c.lime : 'rgba(255,255,255,0.72)' },
+                  s.caption,
+                  { color: 'rgba(255,255,255,0.78)', textAlign: 'center' },
                 ]}
               >
-                {interrupted ? w.audioInterrupted : failed ? w.error : t.artist ?? w.artist}
+                {status} · {copy.count(ids.length)}
               </Text>
             </View>
-            <Like dark key={t.id} kind="tracks" id={t.id} />
-          </View>
-
-          <Progress key={t.id} />
-
-          <View style={[s.row, { justifyContent: 'space-evenly' }]}>
             <Icon
-              icon={SkipBack}
+              icon={QueueIcon}
               surface
               dark
-              label={w.previous}
-              solid
-              onPress={() => {
-                if (interrupted) selectScenario('normal')
-                step(-1)
-              }}
+              size={23}
               color={c.white}
-            />
-            <Toggle large />
-            <Icon
-              icon={SkipForward}
-              surface
-              dark
-              label={w.skip}
-              solid
-              onPress={() => {
-                if (interrupted) selectScenario('normal')
-                step(1)
-              }}
-              color={c.white}
+              label={copy.queue}
+              onPress={() =>
+                router.push({ pathname: '/queue', params: { dark: '1' } })
+              }
             />
           </View>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{
+              flexGrow: 1,
+              gap: 14,
+              paddingHorizontal: gutter,
+              paddingTop: 8,
+              paddingBottom: Math.max(20, insets.bottom + 10),
+              justifyContent:
+                split || height < 480 || fontScale >= 1.8
+                  ? 'center'
+                  : 'space-evenly',
+            }}
+          >
+            {!split && height >= 480 && fontScale < 1.8 ? disc : null}
 
-          <View style={{ alignItems: 'center' }}>
-            <SpringPressable
-              label={`${w.modePrefix} ${w.modes[mode]}`}
-              scaleTo={0.96}
-              onPress={() => {
-                const nextMode = (mode + 1) % 3
-                tapSelection()
-                chooseMode(nextMode)
-                toast.show({
-                  title: `${w.modePrefix} · ${w.modes[nextMode]}`,
-                  tone: 'info',
-                  duration: 1500,
-                })
-              }}
-              style={{
-                minHeight: 42,
-                paddingHorizontal: 18,
-                paddingVertical: 10,
-                borderRadius: 999,
-                backgroundColor: 'rgba(255,255,255,0.1)',
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: 'rgba(255,255,255,0.2)',
-                justifyContent: 'center',
-                alignItems: 'center',
-              }}
-            >
-              <Text style={[s.note, { color: c.white, fontWeight: '500' }]}>
-                {w.modePrefix} · {w.modes[mode]}
-              </Text>
-            </SpringPressable>
-          </View>
+            <View style={{ gap: height < 480 ? 6 : 10 }}>
+              <View style={s.spread}>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <Text
+                    style={[
+                      s.feature,
+                      { color: c.white, fontSize: 24, lineHeight: 32 },
+                    ]}
+                  >
+                    {t.title}
+                  </Text>
+                  <Text
+                    style={[
+                      s.note,
+                      { color: failed ? c.lime : 'rgba(255,255,255,0.72)' },
+                    ]}
+                  >
+                    {interrupted
+                      ? w.audioInterrupted
+                      : failed
+                        ? w.error
+                        : (t.artist ?? w.artist)}
+                  </Text>
+                </View>
+                <Like dark key={t.id} kind="tracks" id={t.id} />
+              </View>
+
+              <Progress key={t.id} />
+
+              <View style={[s.row, { justifyContent: 'space-evenly' }]}>
+                <Icon
+                  icon={SkipBack}
+                  surface
+                  dark
+                  label={w.previous}
+                  solid
+                  onPress={() => skip(-1)}
+                  color={c.white}
+                />
+                <Toggle large />
+                <Icon
+                  icon={SkipForward}
+                  surface
+                  dark
+                  label={w.skip}
+                  solid
+                  onPress={() => skip(1)}
+                  color={c.white}
+                />
+              </View>
+
+              <View style={[s.spread, { flexWrap: 'wrap', marginTop: 4 }]}>
+                <Tap
+                  label={w.modePrefix + ' ' + w.modes[mode]}
+                  onPress={() => {
+                    tapSelection()
+                    chooseMode((mode + 1) % w.modes.length)
+                  }}
+                  style={[
+                    s.row,
+                    {
+                      minHeight: 48,
+                      paddingHorizontal: 14,
+                      gap: 8,
+                      backgroundColor: '#FFFFFF12',
+                      borderRadius: 24,
+                    },
+                  ]}
+                >
+                  <ModeIcon size={19} color={c.lime} />
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={[s.note, { color: c.white, flexShrink: 1 }]}
+                  >
+                    {w.modes[mode]}
+                  </Text>
+                </Tap>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    s.caption,
+                    {
+                      flexGrow: 1,
+                      flexShrink: 1,
+                      flexBasis: 90,
+                      textAlign: 'right',
+                      color: '#FFFFFFB8',
+                      fontVariant: ['tabular-nums'],
+                    },
+                  ]}
+                >
+                  {next
+                    ? w.skip + ' · ' + next.title
+                    : index + 1 + ' / ' + ids.length}
+                </Text>
+              </View>
+            </View>
+          </ScrollView>
         </View>
-      </ScrollView>
+      </View>
     </LinearGradient>
   )
 }
 
-/** 播放队列模态页（/queue） */
-export function Queue() {
-  const ids = useSession((s) => s.ids)
-  const mode = useSession((s) => s.mode)
-
-  return (
-    <Rows ids={ids} queue>
-      <StatusBar style="dark" />
-      <Head title={w.queue} back={back} />
-      {ids.length ? (
-        <Segments items={w.modes} active={mode} select={chooseMode} />
-      ) : (
-        <Empty icon={MusicNotes} title={w.noQueue} />
-      )}
-    </Rows>
-  )
-}
+export { Queue }

@@ -210,14 +210,14 @@ function ToastView({ item }: { item: NonNullable<ToastState> }) {
           {
             width: '100%',
             maxWidth: 440,
-            backgroundColor: isError ? '#3A1912' : '#0E261F',
+            backgroundColor: isError ? '#3A1912' : '#171F2A',
             borderRadius: 16,
             borderCurve: 'continuous',
             overflow: 'hidden',
             borderWidth: 1,
             borderColor: isError
               ? 'rgba(229, 115, 86, 0.32)'
-              : 'rgba(216, 250, 118, 0.16)',
+              : 'rgba(255, 153, 101, 0.16)',
             boxShadow: '0 10px 28px rgba(7, 22, 17, 0.28)',
           },
           cardStyle,
@@ -241,15 +241,15 @@ function ToastView({ item }: { item: NonNullable<ToastState> }) {
               justifyContent: 'center',
               backgroundColor: isError
                 ? 'rgba(229, 115, 86, 0.22)'
-                : 'rgba(216, 250, 118, 0.18)',
+                : 'rgba(255, 153, 101, 0.18)',
             }}
           >
             {isError ? (
               <Close size={15} color="#FF9B82" />
             ) : isUndo ? (
-              <Retry size={15} color="#D8FA76" />
+              <Retry size={15} color="#FF9965" />
             ) : (
-              <Check size={16} color={isSuccess ? '#D8FA76' : '#FAF9F5'} />
+              <Check size={16} color={isSuccess ? '#FF9965' : '#FCFAF5'} />
             )}
           </View>
           <Pressable
@@ -259,7 +259,7 @@ function ToastView({ item }: { item: NonNullable<ToastState> }) {
             <Text
               numberOfLines={2}
               style={{
-                color: '#FAF9F5',
+                color: '#FCFAF5',
                 fontSize: 15,
                 lineHeight: 21,
                 fontWeight: '600',
@@ -271,7 +271,7 @@ function ToastView({ item }: { item: NonNullable<ToastState> }) {
               <Text
                 numberOfLines={2}
                 style={{
-                  color: 'rgba(250, 249, 245, 0.72)',
+                  color: 'rgba(252, 250, 245, 0.72)',
                   fontSize: 13,
                   lineHeight: 18,
                 }}
@@ -293,14 +293,14 @@ function ToastView({ item }: { item: NonNullable<ToastState> }) {
                 minHeight: 36,
                 paddingHorizontal: 14,
                 borderRadius: 999,
-                backgroundColor: '#D8FA76',
+                backgroundColor: '#FF9965',
                 justifyContent: 'center',
                 alignItems: 'center',
               }}
             >
               <Text
                 style={{
-                  color: '#0C211B',
+                  color: '#171F2A',
                   fontSize: 14,
                   fontWeight: '700',
                 }}
@@ -316,7 +316,7 @@ function ToastView({ item }: { item: NonNullable<ToastState> }) {
               {
                 height: 2.5,
                 width: '100%',
-                backgroundColor: '#D8FA76',
+                backgroundColor: '#FF9965',
                 transformOrigin: 'left',
               },
               barStyle,
@@ -449,7 +449,7 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
               minHeight: 52,
               borderRadius: 14,
               borderCurve: 'continuous',
-              backgroundColor: item.destructive ? '#C24224' : '#115643',
+              backgroundColor: item.destructive ? '#C24224' : '#AC3917',
               alignItems: 'center',
               justifyContent: 'center',
               paddingHorizontal: 18,

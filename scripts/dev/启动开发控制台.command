@@ -16,12 +16,13 @@ show_menu() {
   printf '  [6] 运行提交前全量质量校验（check / lint / verify:m0 / doctor / README）\n'
   printf '  [7] 仅停止本工程的 Metro 服务\n'
   printf '  [8] 停止当前用户所有工程的 Metro 服务\n'
+  printf '  [9] 快速打包 Android 独立预览 APK（输出至 dist/apk/）\n'
   printf '  [0] 退出\n\n'
 }
 
 while true; do
   show_menu
-  printf '请输入选项编号并回车 [0-8]: '
+  printf '请输入选项编号并回车 [0-9]: '
   read -r choice
   case "$choice" in
     1)
@@ -64,11 +65,14 @@ while true; do
     8)
       bash "$SCRIPT_DIR/停止全部Metro服务.command" || true
       ;;
+    9)
+      bash "$SCRIPT_DIR/打包Android安装包.command" || true
+      ;;
     0)
       exit 0
       ;;
     *)
-      log_warn "无效输入，请输入 0–8。"
+      log_warn "无效输入，请输入 0–9。"
       sleep 1
       ;;
   esac

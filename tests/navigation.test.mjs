@@ -59,3 +59,13 @@ test('T11 · channels, library and queue have separate pictograms', () => {
   assert.match(read('src/features/music/index.tsx'), /icon=\{QueueIcon\}/)
   assert.equal(new Set(['MusicNotes', 'List', 'Queue'].map(name => paths(name).line)).size, 3)
 })
+
+test('M2 T11 · 播放器队列在固定顶栏，切换模式留在播放控制区', () => {
+  const player = read('src/features/music/index.tsx').split('export function Player()')[1]
+  const [header, controls] = player.split('<ScrollView')
+  assert.match(header, /icon=\{ChevronDown\}[\s\S]*icon=\{QueueIcon\}/)
+  assert.match(header, /label=\{copy.queue\}/)
+  assert.match(header, /pathname: '\/queue', params: \{ dark: '1' \}/)
+  assert.doesNotMatch(controls, /QueueIcon|['"]\/queue['"]/)
+  assert.match(controls, /<Toggle large \/>[\s\S]*chooseMode/)
+})

@@ -122,7 +122,7 @@ type SessionRow = {
   position_ms: number
   mode: number
 }
-export function value(key: 'session' | 'read') {
+export function value(key: 'session' | 'read' | 'readerPrefs') {
   if (key === 'session') {
     const row = db?.getFirstSync<SessionRow>(
       "SELECT *, (SELECT value FROM preferences WHERE key='miniHidden') AS hidden FROM player_snapshot WHERE singleton=1 AND revision='sample-v1'",
@@ -145,11 +145,11 @@ export function value(key: 'session' | 'read') {
 }
 /**
  * 播放队列与迷你条可见性必须同时提交，避免中断后恢复到两个不同的会话。
- * @param key 仅允许已读记录或播放会话。
+ * @param key 仅允许阅读偏好、已读记录或播放会话。
  * @param data 经过序列化的本机状态。
  * @throws 输入损坏、数据库不可写或事务提交失败时抛出。
  */
-export function persist(key: 'read' | 'session', data: string) {
+export function persist(key: 'read' | 'session' | 'readerPrefs', data: string) {
   const d = db
   if (!d) throw Error('DATABASE_UNAVAILABLE')
   if (key === 'session') {

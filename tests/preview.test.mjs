@@ -33,3 +33,19 @@ test('W3 · 路由参数异常时只显示已知作品，不跳到其他图片',
   assert.equal(previewItems(photos, '0', many).length, 50)
   assert.deepEqual(previewItems(photos, '59', many), [photos[59]])
 })
+
+test('W1 · V5 壁纸首图、双列及末尾孤项都独占正确行宽，宽屏重排不丢图', async () => {
+  const { galleryRows } = await import('../src/features/wallpapers/layout.ts')
+  assert.deepEqual(galleryRows([], 2), [])
+  assert.deepEqual(galleryRows([1,2], 2), [[1],[2]])
+  assert.deepEqual(galleryRows([1,2,3,4], 2), [[1],[2,3],[4]])
+  assert.deepEqual(galleryRows([1,2,3,4,5,6], 3), [[1],[2,3,4],[5,6]])
+  assert.deepEqual(galleryRows([1,2,3], 1), [[1],[2],[3]])
+})
+
+test('W3 · 预览放大后的平移上限跟随图像实际尺寸，不能把整张图拖出屏幕', async () => {
+  const { panLimit } = await import('../src/features/wallpapers/geometry.ts')
+  assert.equal(panLimit(844,390,2),0)
+  assert.equal(panLimit(844,390,3),163)
+  assert.equal(panLimit(390,390,2),195)
+})

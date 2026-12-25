@@ -110,7 +110,7 @@ export const articles = [
     url: 'https://docs.expo.dev/versions/latest/sdk/sqlite/',
     body: '收藏夹里可以只留下一条索引。它体积小、读取快，适合在本机保存。\n\n索引能帮你找回作品，却不等于保存了原图。需要在无网络的地方使用壁纸时，可以提前将它保存到相册。',
   },
-{"id": "tram", "title": "雨夜拍摄，等一辆车经过", "channel": "设计", "date": "2026-12-17", "pic": 7, "url": null, "body": "傍晚雨停，街灯和车窗在路面上投下两道窄窄的亮光。把相机放低，等一辆车驶到光带交汇的地方。\n\n路人撑起的伞恰好能挡住刺眼的店招。多等一个红灯，画面里的人和车又会换一种排列。"}, {"id": "leaf", "title": "一片叶子的两种绿色", "channel": "设计", "date": "2026-12-16", "pic": 13, "url": null, "body": "同一片叶子，顺光时看得清表面的水滴，逆光时叶脉像一小张地图。\n\n把白纸放在背光一面，稍稍转动，比较阴影里哪几条叶脉先显现出来。"}, {"id": "queue", "title": "随机播放为什么总遇到同一首？", "channel": "科技", "date": "2026-12-15", "pic": 12, "url": null, "body": "每次都从整张歌单里抽一首，刚刚听过的歌也可能再次出现。\n\n随身画报的试玩队列会把听过的歌放在一边。一轮结束再打乱，按上一首时沿着刚刚走过的顺序返回。"}, {"id": "save", "title": "保存图片前，为什么只需要添加权限？", "channel": "应用", "date": "2026-12-14", "pic": 6, "url": null, "body": "选择一张壁纸保存到手机，只需要向相册添加一张新照片。\n\n即使暂时拒绝添加，仍然可以用心形按钮记下作品，之后再决定是否保存。"}, {"id": "arch", "title": "用一条阴影分开冷暖", "channel": "设计", "date": "2026-12-13", "pic": 10, "url": null, "body": "朱红墙面围出一块蓝天。一道阴影让正午的建筑多了一层深度。\n\n沿着墙向前走几步，把画面边缘与拱门的一侧对齐，比较留白位置的变化。"}, {"id": "sizing", "title": "图片如何适应不同尺寸的屏幕？", "channel": "科技", "date": "2026-12-12", "pic": 11, "url": null, "body": "同一张正方形照片，铺满竖屏时会裁掉左右两边。选择完整显示就能看到原来的构图。\n\n在壁纸预览中切换右上角的适配按钮，留意松枝和远山在画面里的位置。"}, {"id": "album", "title": "重新找回上一次的播放位置", "channel": "应用", "date": "2026-12-11", "pic": 9, "url": null, "body": "播放中关闭应用，再打开时可以看到上一次的歌名。\n\n播放器会保留进度并等待你点按播放。重新接上耳机时，也请先确认输出设备。"}, {"id": "expo-image", "title": "图像加载与缓存的实现说明", "channel": "科技", "date": "2026-12-10", "pic": 8, "url": "https://docs.expo.dev/versions/latest/sdk/image/", "body": ""}]
+{"id": "tram", "title": "雨夜拍摄，等一辆车经过", "channel": "设计", "date": "2026-12-17", "pic": 7, "url": null, "body": "傍晚雨停，街灯和车窗在路面上投下两道窄窄的亮光。把相机放低，等一辆车驶到光带交汇的地方。\n\n路人撑起的伞恰好能挡住刺眼的店招。多等一个红灯，画面里的人和车又会换一种排列。"}, {"id": "leaf", "title": "一片叶子的两种绿色", "channel": "设计", "date": "2026-12-16", "pic": 13, "url": null, "body": "同一片叶子，顺光时看得清表面的水滴，逆光时叶脉像一小张地图。\n\n把白纸放在背光一面，稍稍转动，比较阴影里哪几条叶脉先显现出来。"}, {"id": "queue", "title": "随机播放为什么总遇到同一首？", "channel": "科技", "date": "2026-12-15", "pic": 12, "url": null, "body": "每次都从整张歌单里抽一首，刚刚听过的歌也可能再次出现。\n\n随身画报的试玩队列会把听过的歌放在一边。一轮结束再打乱，按上一首时沿着刚刚走过的顺序返回。"}, {"id": "save", "title": "保存图片前，为什么只需要添加权限？", "channel": "应用", "date": "2026-12-14", "pic": 6, "url": null, "body": "选择一张壁纸保存到手机，只需要向相册添加一张新照片。\n\n即使暂时拒绝添加，仍然可以用心形按钮记下作品，之后再决定是否保存。"}, {"id": "arch", "title": "用一条阴影分开冷暖", "channel": "设计", "date": "2026-12-13", "pic": 10, "url": null, "body": "朱红墙面围出一块蓝天。一道阴影让正午的建筑多了一层深度。\n\n沿着墙向前走几步，把画面边缘与拱门的一侧对齐，比较留白位置的变化。"}, {"id": "sizing", "title": "图片如何适应不同尺寸的屏幕？", "channel": "科技", "date": "2026-12-12", "pic": 11, "url": null, "body": "同一张正方形照片，铺满竖屏时会裁掉左右两边。选择完整显示就能看到原来的构图。\n\n在壁纸预览中轻点底部标题切换适配方式，留意松枝和远山在画面里的位置。"}, {"id": "album", "title": "重新找回上一次的播放位置", "channel": "应用", "date": "2026-12-11", "pic": 9, "url": null, "body": "播放中关闭应用，再打开时可以看到上一次的歌名。\n\n播放器会保留进度并等待你点按播放。重新接上耳机时，也请先确认输出设备。"}, {"id": "expo-image", "title": "图像加载与缓存的实现说明", "channel": "科技", "date": "2026-12-10", "pic": 8, "url": "https://docs.expo.dev/versions/latest/sdk/image/", "body": ""}]
 const samples = [
   {
     id: 'night',
@@ -173,7 +173,7 @@ export function useCatalog<K extends keyof typeof catalog>(kind: K) {
     queryKey: ['sample', kind],
     queryFn: async () => catalog[kind],
     initialData: catalog[kind],
-    // Bundled samples remain readable even when the device is offline.
+    // 内置样本不依赖网络，离线时仍须允许读取。
     networkMode: 'always',
     staleTime: Infinity,
   })

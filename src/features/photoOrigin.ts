@@ -1,19 +1,27 @@
-/** 预览入口只缓存短暂的窗口坐标，路由仍只携带作品标识，深链无需依赖列表。 */
-import { useCallback, useRef, type ComponentRef } from 'react'
+/** 图片来源的测量与返回锚点。路由只传标识，不能以外部路由参数构造窗口坐标。 */
+import { useCallback, useLayoutEffect, useRef, type ComponentRef } from 'react'
 import type { View } from 'react-native'
 import { router, useFocusEffect } from 'expo-router'
 
 type Origin = { id: string; x: number; y: number; width: number; height: number; time: number }
-let latest: Origin | undefined
+type Visit = { token: string; selected: string; origin?: Origin }
+let latest: Visit | undefined
+let serial = 0
 
-/** 单个列表持有已挂载的缩略图引用，虚拟化回收时立即注销。 */
-export function usePhotoOrigin() {
+/** 列表持有挂载中的缩略图；仅对应的来源恢复焦点时交还最后浏览的作品。 */
+export function usePhotoOrigin(onReturn?: (id: string) => void) {
   const nodes = useRef(new Map<string, ComponentRef<typeof View>>())
-  // 每次回到来源页才解锁。旧页面的异步测量回调不能在切栏或返回后抢占导航。
+  const callback = useRef(onReturn)
   const visit = useRef(0)
-  const opening = useRef(false)
+  const opening = useRef<Visit | undefined>(undefined)
+  useLayoutEffect(() => { callback.current = onReturn }, [onReturn])
   useFocusEffect(useCallback(() => {
-    opening.current = false
+    const previous = opening.current
+    if (previous && previous === latest) {
+      latest = undefined
+      callback.current?.(previous.selected)
+    }
+    opening.current = undefined
     return () => { visit.current++ }
   }, []))
 
@@ -27,26 +35,32 @@ export function usePhotoOrigin() {
   function open(id: string, ids: readonly string[]) {
     if (opening.current) return
     const current = visit.current
-    const push = () => {
-      opening.current = true
-      router.push({ pathname: '/photo/[id]', params: { id, ids: ids.join(',') } })
+    const push = (origin?: Origin) => {
+      if (current !== visit.current || opening.current) return
+      const token = String(++serial)
+      latest = { token, selected: id, origin }
+      opening.current = latest
+      router.push({ pathname: '/photo/[id]', params: { id, ids: ids.join(','), token } })
     }
     const node = nodes.current.get(id)
-    latest = undefined
     if (!node) return push()
     node.measureInWindow((x, y, width, height) => {
-      if (current !== visit.current || opening.current) return
-      // 刷新可能在测量期间重挂缩略图。旧坐标失效时降级为居中转场，保留点击意图。
+      // 刷新可能重挂缩略图，失去原坐标时退回居中打开，仍保留返回目标。
       if (nodes.current.get(id) === node && width > 0 && height > 0) {
-        latest = { id, x, y, width, height, time: Date.now() }
-      }
-      push()
+        push({ id, x, y, width, height, time: Date.now() })
+      } else push()
     })
   }
   return { bind, open }
 }
 
-/** 冷启动、来源已过期或进入其他作品时使用居中转场。 */
-export function photoOrigin(id: string) {
-  return latest?.id === id && Date.now() - latest.time < 1500 ? latest : undefined
+/** 冷启动、来源已过期或打开同名深链时使用居中转场。 */
+export function photoOrigin(id: string, token: unknown) {
+  const origin = latest && latest.token === token ? latest.origin : undefined
+  return origin?.id === id && Date.now() - origin.time < 1500 ? origin : undefined
+}
+
+/** 只记录已提交的页码，尚未松手的滑动不能改变返回位置。 */
+export function notePhotoPage(token: unknown, id: string) {
+  if (latest && latest.token === token) latest.selected = id
 }

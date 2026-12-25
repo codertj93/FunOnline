@@ -2,8 +2,8 @@
  * FunOnline（随身画报）核心设计令牌与基础组件库
  *
  * 视觉体系：
- * - 纸白底色（#F6F4EE）营造美术馆实体画报的温润触感，拒绝刺眼纯白与廉价模板卡片；
- * - 深松绿（#115643）承担品牌主操作与选中态，青柠（#D8FA76）仅在关键灵感时刻克制点睛；
+ * - 纸白底色（#FCFAF5）营造美术馆实体画报的温润触感，拒绝刺眼纯白与廉价模板卡片；
+ * - 深松绿（#AC3917）承担品牌主操作与选中态，青柠（#FF9965）仅在关键灵感时刻克制点睛；
  * - 所有交互原语满足 iOS ≥44pt / Android ≥48dp 触控热区、动态字体放大与读屏无障碍规范。
  */
 import { usePane } from '@/ui/Window'
@@ -30,20 +30,20 @@ import { tapLight } from './haptics'
 import { EditorialLoader, SlidingSegments, SpringPressable } from './Motion'
 import { w } from './words'
 
-/** 全局语义颜色令牌：与 App Icon 方案 D「双生圆」保持同源色彩体系 */
+/** 全局语义颜色令牌：V5 纸色与橙红唱片封套 */
 export const c = {
-  paper: '#F6F4EE',
+  paper: '#FCFAF5',
   white: '#FFFFFF',
-  tint: '#ECEAE1',
-  ink: '#13221D',
-  muted: '#5D6C66',
-  line: '#E2E0D7',
-  green: '#115643',
-  dark: '#0C211B',
-  darkSurface: '#15332A',
-  lime: '#D8FA76',
-  red: '#C24224',
-  soft: '#E3EFEA',
+  tint: '#F1EDE7',
+  ink: '#201F1B',
+  muted: '#65605A',
+  line: '#E7E2DA',
+  green: '#AC3917',
+  dark: '#14171B',
+  darkSurface: '#24262A',
+  lime: '#FF9965',
+  red: '#B22F24',
+  soft: '#F2E6DA',
 }
 
 /** 公共排版与布局样式表（时间与计数均采用等宽数字 tabular-nums 防止跳动） */
@@ -149,16 +149,15 @@ export function HomeBar({ title, action, children }: {
         paddingVertical: 4,
       }}>
         <View style={[s.row, { minHeight: 48 }]}>
-          {!compact && <View style={{ width: 48 }} />}
           <Text accessibilityRole="header" numberOfLines={1}
-            style={[s.section, { flex: 1, textAlign: compact ? 'left' : 'center' }]}>
+            style={[s.section, { flex: 1, textAlign: 'left', paddingLeft:6, fontSize:compact?22:28, lineHeight:36 }]}>
             {title}
           </Text>
           {compact && children ? <View style={{ maxWidth: '70%' }}>{children}</View> : null}
           {action}
         </View>
         {!compact && children ? (
-          <View style={{ alignItems: 'center', paddingTop: 4, paddingBottom: 6 }}>{children}</View>
+          <View style={{ paddingTop: 2 }}>{children}</View>
         ) : null}
       </View>
     </View>
@@ -193,7 +192,7 @@ export function Page({
   useEffect(() => {
     if (anchorKey === undefined || !getAnchor) return
     const y = getAnchor(anchorKey)
-    if (y > 0) ref.current?.scrollTo({ y, animated: false })
+    ref.current?.scrollTo({ y, animated: false })
   }, [anchorKey, getAnchor])
   const { usable: width, frame } = usePane(bottom)
   const floatingBottom = useFloatingClearance(true)
@@ -332,7 +331,7 @@ export function Icon({
             justifyContent: 'center',
             boxShadow: dark
               ? '0 4px 14px rgba(0, 0, 0, 0.22)'
-              : '0 2px 8px rgba(19, 34, 29, 0.07)',
+              : '0 2px 8px rgba(32, 31, 27, 0.07)',
           }}
         >
           <Glyph size={size} strokeWidth={1.85} color={color} active={solid} />
@@ -471,7 +470,7 @@ export function Badge({
 }) {
   const bg =
     tone === 'dark'
-      ? 'rgba(12, 33, 27, 0.72)'
+      ? 'rgba(22, 30, 41, 0.72)'
       : tone === 'lime'
         ? c.lime
         : c.soft
@@ -511,7 +510,7 @@ export function Card({
           borderCurve: 'continuous',
           borderWidth: StyleSheet.hairlineWidth,
           borderColor: c.line,
-          boxShadow: '0 2px 10px rgba(19, 34, 29, 0.04)',
+          boxShadow: '0 2px 10px rgba(32, 31, 27, 0.04)',
           overflow: 'hidden',
         },
         style,

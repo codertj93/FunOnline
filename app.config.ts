@@ -15,13 +15,13 @@ const config: ExpoConfig = {
   updates: { enabled: false, url: 'https://u.expo.dev/' + projectId },
   icon: './assets/icon.png',
   userInterfaceStyle: 'light',
-  backgroundColor: '#FAF9F5',
+  backgroundColor: '#FCFAF5',
   ios: { bundleIdentifier: id },
   android: {
     package: id,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
-      backgroundColor: '#154D3E',
+      backgroundColor: '#F8EFDF',
     },
     blockedPermissions: [
       'android.permission.RECORD_AUDIO',

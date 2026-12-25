@@ -34,7 +34,7 @@ export default function Root() {
         <WindowProvider>
           <StatusBar
             style={
-              path.startsWith('/photo/') || path === '/player' ? 'light' : 'dark'
+              path === '/' || path.startsWith('/photo/') || path === '/player' ? 'light' : 'dark'
             }
           />
           <Stack
@@ -45,7 +45,7 @@ export default function Root() {
               contentStyle: { backgroundColor: c.paper },
             }}
           >
-            <Stack.Screen name="(tabs)" />
+            <Stack.Screen name="(tabs)" options={{ statusBarStyle: path === '/' ? 'light' : 'dark' }} />
             <Stack.Screen
               name="photo/[id]"
               options={{
@@ -63,9 +63,9 @@ export default function Root() {
             <Stack.Screen
               name="queue"
               options={{
-                presentation: 'formSheet',
-                sheetGrabberVisible: true,
-                sheetCornerRadius: 28,
+                presentation: 'transparentModal', animation: 'fade',
+                gestureEnabled: false,
+                contentStyle: { backgroundColor: 'transparent' },
               }}
             />
           </Stack>

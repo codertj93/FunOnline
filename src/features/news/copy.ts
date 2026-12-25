@@ -1,0 +1,21 @@
+/** N1 · 画报阅读、伴读控制及读屏操作文案。 */
+export const copy = {
+  empty: '当前频道暂无此类文章',
+  sections: ['精选', '摄影', '随笔'],
+  photography: '摄影手记',
+  essay: '生活随笔',
+  reading: '阅读',
+  photo: '查看原图',
+  font: '阅读偏好',
+  smaller: '缩小字号',
+  larger: '放大字号',
+  small: '小',
+  large: '大',
+  size: '字号',
+  music: '本期配乐',
+  themes: { white: '素白', warm: '暖纸', night: '夜读' },
+  number: (n: number) => String(n).padStart(2, '0'),
+  figure: (n: number, name: string) => `图 ${String(n).padStart(2, '0')}　${name}`,
+  reset: '查看全部频道',
+  choose: (channel: string) => `筛选频道 · ${channel}`,
+}

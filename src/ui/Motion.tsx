@@ -45,7 +45,7 @@ const INDICATOR_SPRING = {
  */
 export function EditorialLoader({
   size = 24,
-  color = '#115643',
+  color = '#AC3917',
   trackColor = 'rgba(17, 86, 67, 0.16)',
   label,
 }: {
@@ -285,7 +285,7 @@ export function SpringPressable({
 
 /**
  * 自定义平滑滑动指示器分段条（SlidingSegments）
- * 通过 onLayout 精确测量每个分段胶囊位置，在 UI 线程以弹簧动画滑动松绿底衬，
+ * 通过 onLayout 精确测量每个分段位置，在 UI 线程移动橙色下划线，
  * 兼顾 200% 大字体横向滚动与 48pt 触控热区。
  */
 export function SlidingSegments({
@@ -322,8 +322,8 @@ export function SlidingSegments({
   }, [active, measured])
 
   const indicatorStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: pillX.get() }],
-    width: pillW.get(),
+    transform: [{ translateX: pillX.get() + pillW.get()/2 - 14 }],
+    width: 28,
     opacity: pillW.get() > 0 ? 1 : 0,
   }))
 
@@ -342,10 +342,7 @@ export function SlidingSegments({
       showsHorizontalScrollIndicator={false}
       style={{ flexGrow: 0 }}
       contentContainerStyle={{
-        padding: 4,
-        borderRadius: 14,
-        borderCurve: 'continuous',
-        backgroundColor: dark ? 'rgba(255,255,255,0.08)' : '#EAE8DF',
+        flexGrow: 1,
         flexDirection: 'row',
         alignItems: 'center',
         position: 'relative',
@@ -356,12 +353,12 @@ export function SlidingSegments({
         style={[
           {
             position: 'absolute',
-            top: 4,
-            bottom: 4,
+            height: 3,
+            bottom: 1,
             left: 0,
             borderRadius: 11,
             borderCurve: 'continuous',
-            backgroundColor: dark ? '#1B4B3D' : '#115643',
+            backgroundColor: dark ? '#ffac80' : '#c94923',
           },
           indicatorStyle,
         ]}
@@ -380,7 +377,8 @@ export function SlidingSegments({
               select(i)
             }}
             style={{
-              minHeight: 40,
+              minHeight: 48,
+              flexGrow: 1,
               minWidth: 64,
               paddingHorizontal: 16,
               alignItems: 'center',
@@ -391,12 +389,12 @@ export function SlidingSegments({
               style={{
                 fontSize: 15,
                 lineHeight: 20,
-                fontWeight: chosen ? '600' : '500',
+                fontWeight: chosen ? '700' : '500',
                 color: chosen
-                  ? '#FFFFFF'
+                  ? (dark?'#ffffff':'#201f1b')
                   : dark
                     ? 'rgba(255,255,255,0.72)'
-                    : '#52625C',
+                    : '#65605a',
               }}
             >
               {label}

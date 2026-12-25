@@ -4,35 +4,57 @@
 
 # 随身画报 · FunOnline
 
-浏览壁纸、阅读资讯，听歌时也能切换页面。收藏和进度保存在本机。
+每期画报串联一张照片、一篇文章和一首配乐。横滑换期，边听边读。
 
 **v0.1.0** · iOS / Android · Expo SDK 58 · React Native 0.88.2
 
-[应用预览](#应用预览) · [快速开始](#快速开始) · [开发脚本](#开发脚本) · [工程结构](#工程结构) · [测试与验收](#测试与验收) · [项目文档](#项目文档)
+[下载体验](#下载体验) · [应用预览](#应用预览) · [快速开始](#快速开始) · [开发脚本](#开发脚本) · [工程结构](#工程结构) · [测试与验收](#测试与验收) · [项目文档](#项目文档)
 
 </div>
 
 > 当前为本地样本内测版，无需登录。反馈仅生成本机回执，线上内容服务、后台播放和远程更新尚未开放。
 
+## 下载体验
+
+| Android 预览版扫码下载 | 安装说明 |
+| :---: | --- |
+| <img src="docs/screenshots/android-download-qr.png" width="160" height="160" alt="随身画报 Android 预览版蒲公英下载二维码" /> | **应用名称**：随身画报（`app.funonline.preview`）<br />**构建类型**：Android 独立离线预览版（无需 Metro · 134 MB）<br />**在线下载**：[https://www.pgyer.com/suishenhuabao](https://www.pgyer.com/suishenhuabao)<br />**安装提示**：手机浏览器扫码或点击链接下载 APK，首次安装需允许「安装未知来源应用」；iOS 暂需通过本地 Xcode 模拟器或真机编译运行。 |
+
 ## 应用预览
 
-| 壁纸推荐 | 全屏预览 | 资讯频道 |
+| 画报封面 | 全屏预览 | 阅读与伴听 |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/wallpapers.jpg" width="220" alt="每日一图及壁纸网格" /> | <img src="docs/screenshots/preview.jpg" width="220" alt="居中页码与全屏图片" /> | <img src="docs/screenshots/news.jpg" width="220" alt="资讯频道和文章摘要" /> |
-| **流行音乐** | **黑胶播放器** | **我的收藏** |
-| <img src="docs/screenshots/music.jpg" width="220" alt="乐库流行分区" /> | <img src="docs/screenshots/player.jpg" width="220" alt="播放中的黑胶唱片与唱臂" /> | <img src="docs/screenshots/library.jpg" width="220" alt="本机收藏与存储管理" /> |
+| <img src="docs/screenshots/wallpapers.jpg" width="220" alt="画报选期与本期配乐" /> | <img src="docs/screenshots/preview.jpg" width="220" alt="居中页码与全屏图片" /> | <img src="docs/screenshots/news.jpg" width="220" alt="文章正文与伴听控制条" /> |
+| **乐库推荐** | **黑胶播放器** | **我的收藏** |
+| <img src="docs/screenshots/music.jpg" width="220" alt="本期配乐和原声曲目" /> | <img src="docs/screenshots/player.jpg" width="220" alt="黑胶唱机与右上角队列入口" /> | <img src="docs/screenshots/library.jpg" width="220" alt="本机收藏与最近浏览" /> |
 
-<sub>截图来自 iPhone 14 模拟器 · iOS 26.5 · 390 × 844 点</sub>
+<sub>播放器与播放队列截图来自 iPhone 17，其余主界面来自 iPhone 14，均为 iOS 26.5 模拟器。</sub>
 
-- **壁纸**　点按缩略图展开，横滑翻页，双击或捏合缩放。恢复原始倍率后下拉，仅当前图片随手势缩小退出。
-- **资讯**　按频道浏览摘要，通过手势或页尾按钮切换相邻文章，自动记录已读状态。
-- **乐库**　播放时黑胶旋转、唱臂落下，暂停时唱臂归位。可切换播放模式、调整队列或通过迷你播放条继续控制音乐。
-- **我的**　按分组查找收藏，管理本机存储和隐私设置。搜索历史、已读记录和播放进度保存在本机 SQLite 数据库。
+### 体验路径
 
-「乐库 → 流行」包含 8 首可离线播放的 HoliznaCC0 曲目，详见[音源与许可](docs/qa/14-流行音乐与来源.md)。The Weeknd 专区仅提供 Apple Music 外链，播放权限取决于地区和订阅状态。
+| 入口 | 可以做什么 |
+| --- | --- |
+| 画报 | 横滑换期，点封面预览照片，点文章标题进入阅读。壁纸库支持按题材筛选、排序与搜索。 |
+| 照片预览 | 横滑或点胶片切图，双击或捏合缩放。恢复原始倍率后下拉退出，回到来源页。 |
+| 阅读 | 切换精选、摄影、随笔或筛选频道。正文可调字号、切换纸色、打开伴听队列。撤回文章自动从列表和翻篇顺序中排除。 |
+| 乐库 | 推荐、全部曲目和最近播放共用播放器。点右上角打开[播放队列](docs/screenshots/queue.jpg)，点左下角切换播放模式。列表循环时可安排下一首，5 秒内可撤销。跨列表重选当前曲目保留进度。 |
+| 我的 | 搜索全部或分类收藏，查看最近浏览和收听。进入设置可调整阅读字号、管理存储和查看隐私说明。 |
+
+**本机数据**　收藏、搜索历史、已读标记、阅读偏好与播放快照保存在本机。重新打开应用后，播放保持暂停。最近浏览和最近收听仅在当前进程内保留，清空最近记录不会删除收藏。搜索历史可在壁纸搜索页单独清空。
+
+**播放范围**　换期或切栏不会自动切歌。列表循环支持安排下一首。音频中断时，画报和阅读页都能手动重试。「乐库 → 全部曲目」包含 8 首随包提供的 HoliznaCC0 曲目，详见[音源与许可](docs/qa/14-流行音乐与来源.md)。The Weeknd 专区仅提供 Apple Music 外链，播放权限取决于地区和订阅状态。
 
 <details>
-<summary>查看折叠屏布局示例</summary>
+<summary>查看夜读和伴听队列 · iPhone 14 模拟器，iOS 27.3</summary>
+
+| 夜读正文 | 在原页面打开队列 |
+| :---: | :---: |
+| <img src="docs/screenshots/night-reading.jpg" width="240" alt="夜读模式下的文章与伴听栏" /> | <img src="docs/screenshots/queue-reading.jpg" width="240" alt="夜读模式下的半屏播放队列" /> |
+
+</details>
+
+<details>
+<summary>查看历史折叠屏布局示例</summary>
 
 | 半折分屏 | 展开侧栏 |
 | :---: | :---: |
@@ -73,6 +95,8 @@ npm run ios -- --no-bundler
 
 **Android 模拟器**　先启动模拟器，确认 `adb devices` 仅列出一台在线设备。
 
+`npm run android` 会先检查开发包标识和唤起链接。打过预览包后首次启动时会重新生成 Android 原生工程，后续启动复用开发配置。原生改动请保存在配置插件中。
+
 ```sh
 adb reverse tcp:8081 tcp:8081
 npm run android -- --no-bundler
@@ -92,6 +116,19 @@ npm run android -- --no-bundler
 | 6 | 运行提交前检查 | [提交前全量校验.command](scripts/dev/提交前全量校验.command) |
 | 7 | 停止 **FunOnline** 的 Metro | [停止Metro服务.command](scripts/dev/停止Metro服务.command) |
 | 8 | 停止 **当前用户所有工程** 的 Metro | [停止全部Metro服务.command](scripts/dev/停止全部Metro服务.command) |
+| 9 | 快速打包 Android 独立预览 APK（输出至 `dist/apk/`） | [打包Android安装包.command](scripts/dev/打包Android安装包.command) |
+
+### 快速打包 Android 安装包（APK）
+
+双击 [打包Android安装包.command](scripts/dev/打包Android安装包.command) 或在终端执行以下命令，按 `preview` 变体编译独立离线 Release APK（`app.funonline.preview`，无需 Metro 即可直接安装运行），产物会自动归档至被 Git 忽略的 `dist/apk/` 目录并在 Finder 中定位，便于自行手动上传分发：
+
+```sh
+# 快速增量打包（已匹配 preview 原生目录时跳过 prebuild）
+npm run android:apk
+
+# 干净重建 android/ 原生目录后全量打包（变更原生依赖或图标时使用）
+npm run android:apk:clean
+```
 
 ### 停止 Metro 与排查端口占用
 
@@ -120,7 +157,7 @@ FUNONLINE_AVD_CORES=2 bash scripts/dev/启动Android模拟器.command
 
 | 目录 | 职责 |
 | --- | --- |
-| [src/app](src/app) | 文件路由、四栏导航、图片预览与播放队列等全屏页面 |
+| [src/app](src/app) | 文件路由、四栏导航、全屏图片预览与底部播放队列 |
 | [src/features](src/features) | 壁纸、资讯、乐库、收藏和反馈等业务模块 |
 | [src/ui](src/ui) | 通用组件、中文文案、液态玻璃、手势与 Reanimated 动画 |
 | [src/data](src/data) | 本地样本、OpenAPI 契约、TanStack Query 缓存与 SQLite 迁移 |
@@ -129,6 +166,10 @@ FUNONLINE_AVD_CORES=2 bash scripts/dev/启动Android模拟器.command
 | [tests](tests) | 业务规则、数据迁移、媒体状态与仓库完整性测试 |
 
 ## 测试与验收
+
+[十六轮走查记录](docs/qa/17-十二轮走查.md) 按场景列出复现步骤、修复结果和未验证项。[第五版原生验收](docs/qa/16-第五版交互验收.md) 保留首轮截图和 Android 模拟器帧耗时。
+
+**复现异常状态**　从「我的 → 设置 → 体验不同状态」选择稿件撤回、音频中断、请求限流等场景，返回对应栏目观察。测试结束选择「正常浏览」，或点提示中的「恢复正常浏览」。
 
 提交前运行全量检查，覆盖类型、Lint、单测、接口契约、SQLite 升级、Expo 依赖与环境、README 链接及敏感文件。Swift 归档验证需单独运行。
 
@@ -153,6 +194,6 @@ python3 scripts/android_smoke.py emulator-5554
 | 工程协作 | [架构与数据](docs/04-架构与数据.md) · [协作约定](AGENTS.md) · [开发与验收计划](docs/05-开发与验收计划.md) |
 | 回归与验收 | [适配矩阵](docs/qa/09-适配验收矩阵.csv) · [内测回归](docs/qa/11-内测回归.md) · [浏览与播放](docs/qa/13-浏览与播放体验.md) · [提交前验收](docs/qa/15-提交前验收.md) |
 
-运行 `npm run design` 生成离线交互稿，在浏览器中打开 `dist/FunOnline.html`。项目问题可通过 [GitHub Issues](https://github.com/codertj93/FunOnline/issues) 反馈。
+运行 `npm run design` 生成旧版 PDF 对照稿，在浏览器中打开 `dist/FunOnline.html`。项目问题可通过 [GitHub Issues](https://github.com/codertj93/FunOnline/issues) 反馈。
 
 <!-- 维护者专用：[设置Git署名.command](scripts/dev/设置Git署名.command) 会修改本仓库提交署名。 -->

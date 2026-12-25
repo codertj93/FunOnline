@@ -17,6 +17,7 @@ import { value, persist } from '@/data/library'
 import { advance, type Order } from '@/data/rules'
 
 type State = {
+  recent: string[]
   ids: string[]
   order: Order
   mode: number
@@ -31,6 +32,7 @@ const blank = (index = 0): Order => ({ index, history: [], remaining: [] })
 function restore(): State {
   const empty = {
     ids: [],
+    recent: [],
     order: blank(),
     position: 0,
     duration: 0,
@@ -63,6 +65,7 @@ function restore(): State {
       }
     }
   } catch {
+    recordFault('audioSnapshot')
     return empty
   }
   return empty
@@ -213,13 +216,20 @@ async function start(position = 0, failedCount = 0) {
       if (!status.isLoaded) return
       if (!started) void ready()
       if (token !== generation || get().loading) return
-      const paused = get().playing && !status.playing
+      // 只有原生播出才计入最近收听，暂停、失败和只看封面都不写入。
+      const before = get()
+      if (!before.playing && status.playing && before.recent[0] !== t.id) {
+        set({ recent: [t.id, ...before.recent.filter((id) => id !== t.id)] })
+      }
+      const paused = before.playing && !status.playing
+      // 原生播放器切换缓冲区时可能短暂返回无效时间，保留最近有效进度。
+      const duration = Number.isFinite(status.duration) && status.duration > 0
+        ? status.duration : before.duration
+      const position = Number.isFinite(status.currentTime) && status.currentTime >= 0
+        ? status.currentTime : before.position
       set({
-        position: status.currentTime,
-        duration:
-          Number.isFinite(status.duration) && status.duration > 0
-            ? status.duration
-            : get().duration,
+        position: duration > 0 ? Math.min(position, duration) : position,
+        duration,
         playing: status.playing,
       })
       if (paused || Date.now() - lastSaved >= 10000) checkpoint()
@@ -232,19 +242,87 @@ async function start(position = 0, failedCount = 0) {
     fail()
   }
 }
-export function play(ids: string[], index: number) {
+/** 只返回实际播放过的曲目，按最近收听时间倒序排列。 */
+export function useRecentSongs() {
+  return useSession((state) => state.recent)
+}
+
+/** 清除本次打开期间的收听足迹，不影响当前播放或收藏。 */
+export function clearRecentSongs() {
+  set({ recent: [] })
+}
+
+function validQueue(ids: string[], index: number) {
+  return (
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index < ids.length &&
+    ids.length <= tracks.length &&
+    new Set(ids).size === ids.length &&
+    ids.every((id) => tracks.some((t) => t.id === id))
+  )
+}
+
+/** 看封面或阅读伴听页时预备曲目，不接管已有播放会话，也不加载音频。 */
+export function prepare(ids: string[], index: number) {
+  const state = get()
+  if ((state.ids.length && !state.dismissed) || !validQueue(ids, index)) return
+  const same = current(state)?.id === ids[index]
+  set({
+    ids: ids.slice(),
+    order: blank(index),
+    dismissed: false,
+    position: same ? state.position : 0,
+    duration: same ? state.duration : 0,
+    failed: false,
+    playing: false,
+    loading: false,
+  })
+  checkpoint()
+}
+
+/**
+ * 仅列表循环提供确定的下一首。调整快照时保持音频实例和当前曲目，撤回不能越过新队列、换歌或切换模式。
+ * @param id 当前队列中期望优先播放的有效曲目。
+ * @returns 撤销成功返回真的函数，无法调整时返回空值。
+ */
+export function prioritize(id: string): (() => boolean) | undefined {
+  const { ids, order, mode } = get()
+  const active = ids[order.index]
   if (
-    scenario() === 'audio' ||
-    ids.length > tracks.length ||
-    new Set(ids).size !== ids.length ||
-    !ids[index] ||
-    !ids.every((id) => tracks.some((t) => t.id === id))
+    mode !== 0 ||
+    !active ||
+    !ids.includes(id) ||
+    id === active ||
+    ids[(order.index + 1) % ids.length] === id
   )
     return
+  const updated = ids.filter((value) => value !== id)
+  const cursor = blank(updated.indexOf(active))
+  updated.splice(cursor.index + 1, 0, id)
+  set({ ids: updated, order: cursor })
+  checkpoint()
+  return () => {
+    const now = get()
+    if (now.ids !== updated || now.order !== cursor) return false
+    set({ ids, order })
+    checkpoint()
+    return true
+  }
+}
+
+/** 在验证通过后切换队列；重复点按同一列表的当前曲目时保留进度。 */
+export function play(ids: string[], index: number) {
+  if (scenario() === 'audio' || !validQueue(ids, index)) return
   const old = get()
-  if (ids.join(',') === old.ids.join(',') && old.order.index === index) {
-    if (old.dismissed) {
-      set({ dismissed: false })
+  // 从收藏、推荐或最近播放重选同一首时只替换顺序，避免重建引擎丢失进度。
+  if (old.ids[old.order.index] === ids[index]) {
+    const sameQueue = ids.length === old.ids.length &&
+      ids.every((id, i) => id === old.ids[i])
+    if (!sameQueue || old.dismissed) {
+      set(sameQueue ? { dismissed: false } : {
+        ids: ids.slice(), order: blank(index), dismissed: false,
+      })
       checkpoint()
     }
     if (!old.playing && !old.loading) toggle()

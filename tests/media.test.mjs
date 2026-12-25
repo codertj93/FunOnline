@@ -1,3 +1,4 @@
+/** 媒体故障注入与播放快照回归。以替身隔离系统权限、音频和持久化。 */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
@@ -329,5 +330,75 @@ test('T03 · 打包图片只允许合法资源名，复制或系统写入失败�
   } finally {
     embedded = undefined
     Object.assign(platform, previous)
+  }
+})
+
+test('T07 · 队列从当前项排起，优先播放不抢播并可撤销，跨曲目旧撤销失效', async () => {
+  const m = await import('../src/platform/player.ts?priority')
+  const unmount = m.mountPlayer()
+  try {
+    m.chooseMode(0)
+    m.play(['a', 'b', 'c'], 2)
+    await tick()
+    const engine = engines.at(-1)
+    engine.emit({ isLoaded: true, playing: true, currentTime: 13, duration: 36 })
+    assert.equal(m.useSession.getState().recent[0], 'c')
+    m.clearRecentSongs()
+    engine.emit({ isLoaded: true, playing: true, currentTime: 13, duration: 36 })
+    assert.deepEqual(m.useSession.getState().recent, [])
+    m.chooseMode(1)
+    assert.equal(m.prioritize('b'), undefined)
+    m.chooseMode(0)
+    assert.equal(m.prioritize('not-a-track'), undefined)
+    const restore = m.prioritize('b')
+    assert.equal(m.current(m.useSession.getState()).id, 'c')
+    assert.equal(m.useSession.getState().position, 13)
+    assert.equal(engines.at(-1), engine)
+    assert.equal(restore(), true)
+    const stale = m.prioritize('b')
+    m.step(1)
+    assert.equal(m.current(m.useSession.getState()).id, 'b')
+    assert.equal(stale(), false)
+    m.clearRecentSongs()
+    assert.deepEqual(m.useSession.getState().recent, [])
+  } finally {
+    unmount()
+  }
+})
+
+test('T07 · 查看伴读配乐只预备暂停队列，不能覆盖活动会话', async () => {
+  const m = await import('../src/platform/player.ts?preview')
+  const count = engines.length
+  m.dismiss()
+  m.prepare(['a','b','c'], 1)
+  assert.equal(m.current(m.useSession.getState()).id, 'b')
+  assert.equal(m.useSession.getState().playing, false)
+  m.prepare(['a','c'], 0)
+  assert.equal(m.current(m.useSession.getState()).id, 'b')
+  assert.equal(engines.length, count)
+})
+
+test('T05 T07 · 换列表保留当前曲目和进度，异常时间不能污染快照', async () => {
+  const m = await import('../src/platform/player.ts?requeue')
+  const unmount = m.mountPlayer()
+  try {
+    m.play(['a', 'b'], 0)
+    await tick()
+    const engine = engines.at(-1)
+    const status = { isLoaded: true, playing: true, currentTime: 12, duration: 36 }
+    engine.emit(status)
+    m.play(['c', 'a'], 1)
+    await tick()
+    assert.deepEqual(m.useSession.getState().ids, ['c', 'a'])
+    assert.equal(m.useSession.getState().position, 12)
+    assert.equal(engines.at(-1), engine)
+    for (const currentTime of [NaN, Infinity, -2]) {
+      engine.emit({ ...status, currentTime })
+      assert.equal(m.useSession.getState().position, 12)
+    }
+    engine.emit({ ...status, currentTime: 38 })
+    assert.equal(m.useSession.getState().position, 36)
+  } finally {
+    unmount()
   }
 })

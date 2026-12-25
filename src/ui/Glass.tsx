@@ -127,10 +127,11 @@ export function LiquidSurface({
     return (
       <GlassView
         glassEffectStyle={glassStyle}
+        colorScheme={dark ? 'dark' : 'light'}
         isInteractive={isInteractive}
         tintColor={
           tintColor ??
-          (dark ? 'rgba(12, 33, 27, 0.52)' : 'rgba(250, 249, 245, 0.42)')
+          (dark ? 'rgba(22, 30, 41, 0.52)' : 'rgba(252, 250, 245, 0.42)')
         }
         style={style}
       >
@@ -151,7 +152,7 @@ export function LiquidSurface({
             borderWidth: StyleSheet.hairlineWidth,
             borderColor: dark
               ? 'rgba(255, 255, 255, 0.16)'
-              : 'rgba(19, 34, 29, 0.08)',
+              : 'rgba(32, 31, 27, 0.08)',
           },
           style,
         ]}
@@ -166,11 +167,11 @@ export function LiquidSurface({
     <View
       style={[
         {
-          backgroundColor: dark ? '#0C211B' : '#FAF9F5',
+          backgroundColor: dark ? '#171F2A' : '#FCFAF5',
           borderWidth: StyleSheet.hairlineWidth,
           borderColor: dark
-            ? 'rgba(216, 250, 118, 0.22)'
-            : 'rgba(19, 34, 29, 0.12)',
+            ? 'rgba(255, 153, 101, 0.22)'
+            : 'rgba(32, 31, 27, 0.12)',
           overflow: 'hidden',
         },
         style,

@@ -1,7 +1,9 @@
 /** T11/T12：目录调整后，核查文档、运行资源及启动脚本，不依赖联网或本地生成物。 */
 import test from 'node:test'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 const files = dir => readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -56,4 +58,44 @@ test('T12 · 本工程和跨工程停止 Metro 的入口必须隔离且可双击
     assert.ok(read(file).includes('stop_metro ' + scope))
     assert.ok(menu.includes(name + '.command'))
   }
+})
+
+test('T12 · Android 开发启动校正预览标识和链接，配置异常时拒绝继续', (t) => {
+  const { scripts } = JSON.parse(read('package.json'))
+  const script = 'scripts/dev/打包Android安装包.command'
+  assert.equal(scripts.preandroid, 'bash ' + script + ' --debug --prepare-only')
+  const root = mkdtempSync(join(tmpdir(), 'funonline-variant-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'android/app/src/main'), { recursive: true })
+  mkdirSync(join(root, 'scripts/dev'), { recursive: true })
+  writeFileSync(join(root, script), read(script))
+  // 在临时目录模拟 Expo，禁止回归测试接触真实原生工程和 Gradle 缓存。
+  writeFileSync(join(root, 'scripts/dev/_env.sh'), `
+    set -eu
+    PROJECT_ROOT="$PWD"
+    ensure_deps() { :; }
+    log_title() { :; }
+    log_step() { :; }
+    log_err() { echo "$1" >&2; }
+    npx() {
+      echo "$APP_VARIANT" >> calls
+      if [ "$REPAIR" = yes ]; then
+        echo "applicationId '$EXPECTED_APP_ID'" > android/app/build.gradle
+        echo 'android:scheme="funonline-development"' > android/app/src/main/AndroidManifest.xml
+      fi
+    }
+  `)
+  const prepare = (repair) => spawnSync('bash', [script, '--debug', '--prepare-only'], {
+    cwd: root, env: { PATH: process.env.PATH, LANG: 'en_US.UTF-8', REPAIR: repair }, encoding: 'utf8',
+  })
+  const manifest = join(root, 'android/app/src/main/AndroidManifest.xml')
+  writeFileSync(join(root, 'android/app/build.gradle'), "applicationId 'app.funonline.preview'")
+  writeFileSync(manifest, 'android:scheme="funonline-preview"')
+  assert.equal(prepare('yes').status, 0)
+  assert.equal(prepare('no').status, 0)
+  assert.equal(read(join(root, 'calls')).trim(), 'development')
+  writeFileSync(manifest, 'android:scheme="funonline-preview"')
+  assert.equal(prepare('no').status, 1)
+  assert.equal(prepare('yes').status, 0)
+  assert.equal(existsSync(join(root, 'dist')), false)
 })

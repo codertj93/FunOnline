@@ -1,16 +1,8 @@
-/**
- * 壁纸全屏沉浸预览页（W3 · 08–11）
- *
- * 手势与交互架构（UI 线程 60/120fps 连续画廊）：
- * - 采用绝对坐标连续轨道（pagerX = -index * stride）配合前后各 2 张预挂预解码滑片，
- *   滑动跟手 1:1、边界橡皮筋阻尼、松手继承真实手指速度弹簧落位、飞行途中随时可打断连续快滑，
- *   切页提交 React 状态时零重置闪烁、零临时解码卡顿；
- * - 全部手势通过 SharedValue 与 useMemo 一次性构建，切图期间不重建原生手势识别器；
- * - 支持双指缩放（1×–4×）、焦点双击放大/复原（1×↔2×）、缩放边界钳制及左缘 24pt 系统返回避让；
- * - 单击显隐顶/底悬浮暗色玻璃控制条，保存原图走自定义权限弹框与 Toast 回执。
- */
-import { photoOrigin } from '../photoOrigin'
-import { focalOffset, previewItems, shouldDismiss } from './geometry'
+/** W3 · 全屏预览。连续轨道由手势驱动，胶片与返回锚点只读取提交后的页码。 */
+import { recordVisit } from '@/data/visits'
+import { Filmstrip } from './Filmstrip'
+import { notePhotoPage, photoOrigin } from '../photoOrigin'
+import { focalOffset, panLimit, previewItems, shouldDismiss } from './geometry'
 import { usePane } from '@/ui/Window'
 import { project } from '@/ui/adaptive'
 import {
@@ -21,7 +13,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { BackHandler, Linking, StyleSheet, Text, View, type ViewStyle } from 'react-native'
+import { BackHandler, Image as NativeImage, Linking, StyleSheet, Text, View, type ViewStyle } from 'react-native'
 import { useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -51,7 +43,7 @@ import {
 } from '@/ui/icons'
 import { art, photos } from '@/data/catalog'
 import { save } from '@/platform/save'
-import { Button, Icon, c, s } from '@/ui'
+import { Tap, Icon, c, s } from '@/ui'
 import { LiquidSurface } from '@/ui/Glass'
 import { tapLight } from '@/ui/haptics'
 import { dialog, toast } from '@/ui/Overlay'
@@ -127,27 +119,41 @@ const PreviewSlide = memo(function PreviewSlide({
 
 /** 路由目标变化时重建手势状态，避免沿用上次的页码、缩放和来源坐标。 */
 export default function Preview() {
-  const { id, ids } = useLocalSearchParams()
+  const { id, ids, token } = useLocalSearchParams()
   const list = useMemo(() => previewItems(photos, id, ids), [id, ids])
   if (typeof id !== 'string' || !list.length) return <Gone />
-  return <GalleryViewer key={JSON.stringify([id, list.map(photo => photo.id)])} id={id} list={list} />
+  return <GalleryViewer key={JSON.stringify([token, id, list.map(photo => photo.id)])} token={token} id={id} list={list} />
 }
 
 /** 已核验的图片集合在预览期间保持顺序，切换当前项不重建手势识别器。 */
-function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
+function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: PhotoItem[] }) {
   const initialIndex = list.findIndex(photo => photo.id === id)
   const [index, setIndex] = useState(initialIndex)
   const reduced = useReducedMotion()
-  const [origin] = useState(() => photoOrigin(id))
+  const [origin] = useState(() => photoOrigin(id, token))
   const [shown, setShown] = useState(true)
-  // 默认按原图比例完整展示（contain），点按顶栏按钮可切换铺满屏幕（cover）
+  // 默认按原图比例完整展示（contain），点按底栏标题可切换铺满屏幕（cover）
   const [fit, setFit] = useState(true)
   const [busy, setBusy] = useState(false)
   const [zoomed, setZoomed] = useState(false)
-  const { width, height, frame, split, fontScale } = usePane(true)
+  const { width, height, frame, split } = usePane(true)
   const insets = useSafeAreaInsets()
   const saving = useRef(false)
   const item = list[index]
+  useLayoutEffect(() => {
+    notePhotoPage(token, item.id)
+    recordVisit('photo', item.id)
+  }, [item.id, token])
+  const ratio = useMemo(() => {
+    const asset = NativeImage.resolveAssetSource(art[item.pic])
+    return asset?.height && asset.width ? asset.width / asset.height : 1
+  }, [item.pic])
+  const imageWidth = useSharedValue(width)
+  const imageHeight = useSharedValue(height)
+  useLayoutEffect(() => {
+    imageWidth.set(fit ? Math.min(width, height * ratio) : width)
+    imageHeight.set(fit ? Math.min(height, width / ratio) : height)
+  }, [fit, width, height, ratio, imageWidth, imageHeight])
   const stride = width + PAGE_GAP
   const closeProgress = useSharedValue(reduced ? 0 : 1)
   const dragY = useSharedValue(0)
@@ -227,15 +233,14 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
   const panStartPagerX = useSharedValue(0)
   const panStartPage = useSharedValue(initialIndex)
 
-  // 同步容器尺寸、列表长度与保存态到 UI 线程；视口变化时同步校准轨道与缩放视点
+  // 同步容器尺寸和列表长度到 UI 线程；视口变化时同步校准轨道与缩放视点
   const viewport = useRef({ width, height })
   useLayoutEffect(() => {
     widthSV.set(width)
     heightSV.set(height)
     strideSV.set(width + PAGE_GAP)
     countSV.set(list.length)
-    busySV.set(busy)
-  }, [width, height, list.length, busy, widthSV, heightSV, strideSV, countSV, busySV])
+  }, [width, height, list.length, widthSV, heightSV, strideSV, countSV])
 
   useLayoutEffect(() => {
     const old = viewport.current
@@ -245,8 +250,10 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
     cancelAnimation(pagerX)
     pagerX.set(-activeIndexSV.get() * nextStride)
     const zoom = Math.max(1, Math.min(4, savedScale.get()))
-    const x = project(tx.get(), old.width, width, zoom)
-    const y = project(ty.get(), old.height, height, zoom)
+    const maxX = panLimit(width, imageWidth.get(), zoom)
+    const maxY = panLimit(height, imageHeight.get(), zoom)
+    const x = Math.max(-maxX, Math.min(maxX, project(tx.get(), old.width, width, zoom)))
+    const y = Math.max(-maxY, Math.min(maxY, project(ty.get(), old.height, height, zoom)))
     scale.set(zoom)
     tx.set(x)
     ty.set(y)
@@ -256,6 +263,8 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
     width,
     height,
     pagerX,
+    imageWidth,
+    imageHeight,
     activeIndexSV,
     tx,
     ty,
@@ -305,8 +314,11 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
       if (nextIndex === activeIndexSV.get()) return
       tapLight()
       resetTransform(false)
+      // 跨页点击直接定位；远处滑片未挂载，沿整条轨道播放动画会穿过空帧。
+      const adjacent = Math.abs(nextIndex - activeIndexSV.get()) === 1
       activeIndexSV.set(nextIndex)
-      pagerX.set(withSpring(-nextIndex * strideSV.get(), PAGE_SPRING))
+      const target = -nextIndex * strideSV.get()
+      pagerX.set(adjacent ? withSpring(target, PAGE_SPRING) : target)
       setIndex(nextIndex)
     },
     [busy, list.length, activeIndexSV, pagerX, strideSV, resetTransform],
@@ -315,10 +327,10 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
   const toggleZoom = useCallback(() => {
     tapLight()
     const next = !zoomed
-    scale.set(withSpring(next ? 2 : 1, ZOOM_SPRING))
+    scale.set(withSpring(next ? 2.5 : 1, ZOOM_SPRING))
     tx.set(withSpring(0, ZOOM_SPRING))
     ty.set(withSpring(0, ZOOM_SPRING))
-    savedScale.set(next ? 2 : 1)
+    savedScale.set(next ? 2.5 : 1)
     savedTx.set(0)
     savedTy.set(0)
     setZoomed(next)
@@ -351,8 +363,8 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
         const next = Math.max(1, Math.min(4, savedScale.get() * e.scale))
         scale.set(next)
         const ratio = next / savedScale.get()
-        tx.set(focalOffset(wNow, focalX.get(), savedTx.get(), e.focalX, ratio, next))
-        ty.set(focalOffset(hNow, focalY.get(), savedTy.get(), e.focalY, ratio, next))
+        tx.set(focalOffset(wNow, focalX.get(), savedTx.get(), e.focalX, ratio, next, imageWidth.get()))
+        ty.set(focalOffset(hNow, focalY.get(), savedTy.get(), e.focalY, ratio, next, imageHeight.get()))
       })
       .onEnd(() => {
         'worklet'
@@ -404,8 +416,8 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
         if (mode === 2 || scale.get() > 1.02) {
           panMode.set(2)
           const sNow = scale.get()
-          const maxX = (widthSV.get() * (sNow - 1)) / 2
-          const maxY = (heightSV.get() * (sNow - 1)) / 2
+          const maxX = panLimit(widthSV.get(), imageWidth.get(), sNow)
+          const maxY = panLimit(heightSV.get(), imageHeight.get(), sNow)
           tx.set(Math.max(-maxX, Math.min(maxX, savedTx.get() + e.translationX)))
           ty.set(Math.max(-maxY, Math.min(maxY, savedTy.get() + e.translationY)))
           return
@@ -509,7 +521,7 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
         }
       })
 
-    // 双击在 UI 线程直接向落点焦点平滑放大至 2×，或复原 1×（限制位移，杜绝快滑误触）
+    // 双击在 UI 线程直接向落点焦点平滑放大至 2.5×，或复原 1×（限制位移，杜绝快滑误触）
     const doubleTap = Gesture.Tap()
       .numberOfTaps(2)
       .maxDistance(20)
@@ -526,11 +538,11 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
           savedTy.set(0)
           scheduleOnRN(notifyZoomed, false)
         } else {
-          const nextScale = 2
+          const nextScale = 2.5
           const wNow = widthSV.get()
           const hNow = heightSV.get()
-          const maxX = (wNow * (nextScale - 1)) / 2
-          const maxY = (hNow * (nextScale - 1)) / 2
+          const maxX = panLimit(wNow, imageWidth.get(), nextScale)
+          const maxY = panLimit(hNow, imageHeight.get(), nextScale)
           const targetX = Math.max(-maxX, Math.min(maxX, (wNow / 2 - e.x) * (nextScale - 1)))
           const targetY = Math.max(-maxY, Math.min(maxY, (hNow / 2 - e.y) * (nextScale - 1)))
           scale.set(withSpring(nextScale, ZOOM_SPRING))
@@ -558,6 +570,8 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
     )
   }, [
     widthSV,
+    imageWidth,
+    imageHeight,
     heightSV,
     strideSV,
     countSV,
@@ -595,7 +609,7 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
   }))
 
 
-  // 仅挂载当前页前后 PREFETCH_RADIUS 张滑片，兼顾 120fps 顺滑翻页与低内存占用
+  // 胶片与大图解码分离，始终限制大图窗口。
   const windowStart = Math.max(0, index - PREFETCH_RADIUS)
   const windowEnd = Math.min(list.length - 1, index + PREFETCH_RADIUS)
   const visibleIndices: number[] = []
@@ -607,9 +621,12 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
     busySV.set(true)
     saving.current = true
     setBusy(true)
-    const result = await save(art[item.pic], item.save)
-    saving.current = false
-    setBusy(false)
+    const result = await save(art[item.pic], item.save).finally(() => {
+      // 禁止保存的作品会同步返回；不能依赖 React 中间态渲染释放手势锁。
+      busySV.set(false)
+      saving.current = false
+      setBusy(false)
+    })
     if (result === 'denied') {
       const goSettings = await dialog.confirm({
         title: w.denied,
@@ -691,122 +708,71 @@ function GalleryViewer({ id, list }: { id: string; list: PhotoItem[] }) {
             ]}
           >
             <Animated.View pointerEvents="box-none" style={topSlide}>
-            <LinearGradient
-              colors={['rgba(8, 22, 17, 0.84)', 'transparent']}
-              style={[
-                s.spread,
-                {
-                  paddingTop: insets.top + 8,
-                  paddingHorizontal: Math.max(8, insets.left, insets.right),
-                  paddingBottom: height < 480 ? 0 : 28,
-                },
-              ]}
-            >
-              <View style={{ flex: 1, alignItems: 'flex-start' }}>
-              <Icon
-                icon={Close}
-                surface
-                dark
-                label={w.back}
-                color={c.white}
-                disabled={busy}
-                onPress={dismiss}
-              />
-              </View>
-              <LiquidSurface
-                dark
-                glassStyle="regular"
-                style={{
-                  paddingHorizontal: width < 360 ? 8 : 14,
-                  paddingVertical: 6,
-                  borderRadius: 999,
-                }}
+              <LinearGradient
+                colors={['rgba(0,0,0,0.78)', 'transparent']}
+                style={[
+                  s.spread,
+                  {
+                    paddingTop: insets.top + 6,
+                    paddingHorizontal: Math.max(6, insets.left, insets.right),
+                    paddingBottom: height < 480 ? 0 : 24,
+                  },
+                ]}
               >
-                <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={[s.note, { color: c.white, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>
-                  {index + 1} / {list.length}
-                </Text>
-              </LiquidSurface>
-              <View style={[s.row, { flex: 1, justifyContent: 'flex-end', gap: width < 360 || fontScale > 1.3 ? 0 : 4 }]}>
-                <Icon
-                  icon={zoomed ? ZoomOut : ZoomIn}
-                  surface
-                  dark
-                  label={zoomed ? w.reduceZoom : w.zoom}
-                  color={c.white}
-                  onPress={toggleZoom}
-                />
-                <Icon
-                  icon={fit ? Maximize : Fit}
-                  surface
-                  dark
-                  label={fit ? w.fill : w.fit}
-                  color={c.white}
-                  onPress={() => {
-                    setFit((v) => !v)
-                    resetTransform(false)
-                  }}
-                />
-              </View>
-            </LinearGradient>
-            </Animated.View>
-            <Animated.View pointerEvents="box-none" style={bottomSlide}>
-            <LinearGradient
-              colors={['transparent', 'rgba(8, 22, 17, 0.94)']}
-              style={{
-                paddingLeft: 18 + insets.left,
-                paddingRight: 18 + insets.right,
-                paddingTop: height < 480 ? 4 : 48,
-                paddingBottom: insets.bottom + 18,
-                gap: 14,
-              }}
-            >
-              <View style={s.spread}>
-                <Icon
-                  icon={ChevronLeft}
-                  color={c.white}
-                  surface
-                  dark
-                  disabled={busy || !index}
-                  label={w.prevPhoto}
-                  onPress={() => change(index - 1)}
-                />
-                <View style={{ flex: 1, alignItems: 'center', gap: 2 }}>
-                  <Text
-                    numberOfLines={1}
-                    style={[s.title, { color: c.white, textAlign: 'center' }]}
-                  >
-                    {item.title}
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[s.caption, { color: 'rgba(255,255,255,0.72)' }]}
-                  >
-                    {item.tags.slice(0, 3).join(' · ')}
-                  </Text>
-                </View>
-                <Icon
-                  icon={ChevronRight}
-                  color={c.white}
-                  surface
-                  dark
-                  disabled={busy || index === list.length - 1}
-                  label={w.nextPhoto}
-                  onPress={() => change(index + 1)}
-                />
-              </View>
-              <View style={[s.row, { gap: 12 }]}>
-                <Like key={item.id} kind="photos" id={item.id} dark />
-                <View style={{ flex: 1 }}>
-                  <Button
+                <View style={[s.row, { flex: 1, gap: 0 }]}>
+                  <Icon icon={Close} surface dark label={w.back} color={c.white} disabled={busy} onPress={dismiss} />
+                  <Icon
                     icon={Download}
-                    loading={busy}
-                    label={busy ? w.saving : w.save}
+                    surface dark
+                    label={busy ? w.saving : item.save ? w.save : w.restricted}
+                    color={item.save ? c.white : '#bbb'}
                     disabled={busy}
                     onPress={() => void store()}
                   />
                 </View>
-              </View>
-            </LinearGradient>
+                <LiquidSurface dark glassStyle="regular" style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 }}>
+                  <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[s.note, { color: c.white, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>
+                    {index + 1} / {list.length}
+                  </Text>
+                </LiquidSurface>
+                <View style={[s.row, { flex: 1, justifyContent: 'flex-end', gap: 0 }]}>
+                  <Icon icon={zoomed ? ZoomOut : ZoomIn} surface dark label={zoomed ? w.reduceZoom : w.zoom} color={c.white} onPress={toggleZoom} />
+                  <Like key={item.id} kind="photos" id={item.id} dark />
+                </View>
+              </LinearGradient>
+            </Animated.View>
+            <Animated.View pointerEvents="box-none" style={bottomSlide}>
+              <LinearGradient
+                colors={['transparent', 'rgba(0,0,0,0.90)']}
+                style={{
+                  paddingLeft: 12 + insets.left,
+                  paddingRight: 12 + insets.right,
+                  paddingTop: height < 480 ? 0 : 28,
+                  paddingBottom: insets.bottom + 8,
+                  gap: 6,
+                }}
+              >
+                <View style={s.spread}>
+                  <Icon icon={ChevronLeft} color={c.white} surface dark disabled={busy || !index} label={w.prevPhoto} onPress={() => change(index - 1)} />
+                  <Tap
+                    label={item.title + ' · ' + (fit ? w.fill : w.fit)}
+                    style={[s.row, { flex: 1, minHeight: 48, justifyContent: 'center' }]}
+                    onPress={() => {
+                      setFit(value => !value)
+                      resetTransform(false)
+                    }}
+                  >
+                    <Text numberOfLines={1} maxFontSizeMultiplier={1.5} style={[s.label, { color: c.white, flexShrink: 1 }]}>
+                      {busy ? w.saving : item.title}
+                    </Text>
+                    {fit ? <Maximize size={16} color={c.white} /> : <Fit size={16} color={c.white} />}
+                  </Tap>
+                  <Icon icon={ChevronRight} color={c.white} surface dark disabled={busy || index === list.length - 1} label={w.nextPhoto} onPress={() => change(index + 1)} />
+                </View>
+                {list.length > 1 && height > 265 && (
+                  <Filmstrip items={list} active={index} disabled={busy} onChange={change} width={width} />
+                )}
+              </LinearGradient>
             </Animated.View>
           </View>
         )}

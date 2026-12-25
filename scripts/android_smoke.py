@@ -47,14 +47,16 @@ def main() -> None:
     serial = parser.parse_args().serial
     if not re.fullmatch(r'emulator-\d+', serial):
         parser.error('仅支持 Android 模拟器')
-    for tab, expected in [('壁纸', '每日一图'), ('资讯', '选择频道'),
-                          ('乐库', '接下来播放'), ('我的', '本机收藏'),
-                          ('存储管理', '本次启动的异常计数')]:
+    for tab, expected in [('画报', '壁纸库'), ('阅读', '选择频道'),
+                          ('乐库', '播放队列'), ('我的', '我的收藏'),
+                          ('设置', '存储管理'), ('存储管理', '本次启动的异常计数')]:
         x, y = locate(serial, tab, True)
         adb(serial, 'shell', 'input', 'tap', str(x), str(y))
         locate(serial, expected)
     adb(serial, 'shell', 'input', 'keyevent', 'KEYCODE_BACK')
-    locate(serial, '本机收藏')
+    locate(serial, '存储管理')
+    adb(serial, 'shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    locate(serial, '我的收藏')
 
 
 if __name__ == '__main__':
