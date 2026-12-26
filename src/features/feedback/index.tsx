@@ -16,7 +16,6 @@ import { Check } from '@/ui/icons'
 import { dialog, toast } from '@/ui/Overlay'
 import { w } from '@/ui/words'
 import { back } from '../library/shared'
-import { ScenarioNotice } from '../Scenarios'
 
 export default function Feedback() {
   const { colors: c, styles: s } = useTheme()
@@ -87,7 +86,7 @@ export default function Feedback() {
       setBody('')
       setEmail('')
       submitter.current = mockSubmission()
-      toast.show({ title: w.sentMock, subtitle: receipt, tone: 'success' })
+      toast.show({ title: w.sentMock, tone: 'success' })
     }, 320)
   }
 
@@ -129,7 +128,6 @@ export default function Feedback() {
   return (
     <Page>
       <Head title={w.feedback} back={back} />
-      <ScenarioNotice />
       <Card style={{ padding: 14, backgroundColor: c.soft }}>
         <Text style={[s.note, { color: c.ink }]}>{w.unavailable}</Text>
       </Card>

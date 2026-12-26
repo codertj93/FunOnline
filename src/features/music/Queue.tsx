@@ -12,8 +12,13 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 import Svg, { Path } from 'react-native-svg'
-import { findTrack, trackCoverSource, useLocalTracks } from '@/data/localTracks'
-import { editionTracks } from '@/data/editions'
+import {
+  findTrack,
+  trackCoverSource,
+  useLocalTracks,
+  useRemoteTracks,
+} from '@/data/localTracks'
+import { useLiveEditions } from '@/data/live'
 import {
   current,
   play,
@@ -21,14 +26,13 @@ import {
   toggle,
   useSession,
 } from '@/platform/player'
-import { c, Icon, s, Tap, useTheme } from '@/ui'
+import { c, Icon, radii, s, Tap, useTheme } from '@/ui'
 import { usePane } from '@/ui/Window'
 import { Close, Play, Wave } from '@/ui/icons'
 import { Sleeve } from '@/ui/Record'
 import { tapSelection } from '@/ui/haptics'
 import { w } from '@/ui/words'
 import { back, Like } from '../library/shared'
-import { useScenario } from '../Scenarios'
 import { musicCopy as copy } from './copy'
 
 const light = {
@@ -70,6 +74,8 @@ export function Queue() {
     seedId?: string
   }>()
   useLocalTracks()
+  useRemoteTracks()
+  const { editionTrackIds } = useLiveEditions()
   const { isDark } = useTheme()
   const { height, width, frame, fontScale } = usePane(true)
   const insets = useSafeAreaInsets()
@@ -82,9 +88,8 @@ export function Queue() {
   const loading = useSession((st) => st.loading)
   const failed = useSession((st) => st.failed)
   const mode = useSession((st) => st.mode)
-  const interrupted = useScenario() === 'audio'
   const hasCurrent = Boolean(active && !dismissed)
-  const ids = hasCurrent ? snapshot : editionTracks
+  const ids = hasCurrent ? snapshot : editionTrackIds
   const first = Math.max(
     0,
     ids.indexOf(hasCurrent ? (active?.id ?? '') : (seedId ?? '')),
@@ -235,7 +240,7 @@ export function Queue() {
             if (!t) return null
             const live = hasCurrent && rank === 0
             const byline = live
-              ? failed || interrupted
+              ? failed
                 ? w.playbackFailed
                 : loading
                   ? w.loadingTrack
@@ -277,13 +282,14 @@ export function Queue() {
                       gap: 0,
                       minHeight: 66,
                       paddingHorizontal: 6,
-                      borderRadius: 14,
+                      borderRadius: radii.control,
+                      borderCurve: 'continuous',
                       backgroundColor: live ? palette.soft : 'transparent',
                     },
                   ]}
                 >
                   <Tap
-                    disabled={interrupted || (live && loading)}
+                    disabled={live && loading}
                     label={
                       (live && playing ? w.pause : w.play) +
                       ' ' +
@@ -405,8 +411,9 @@ export function Queue() {
 const styles = StyleSheet.create({
   container: { flex: 1, justifyContent: 'flex-end', alignItems: 'center' },
   sheet: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopLeftRadius: radii.sheet,
+    borderTopRightRadius: radii.sheet,
+    borderCurve: 'continuous',
     overflow: 'hidden',
   },
   action: {
@@ -426,7 +433,7 @@ const styles = StyleSheet.create({
   },
   indicator: {
     ...StyleSheet.absoluteFill,
-    borderRadius: 9,
+    borderRadius: radii.thumb,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#0007',

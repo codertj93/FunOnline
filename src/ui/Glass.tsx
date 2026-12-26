@@ -165,7 +165,32 @@ export function LiquidSurface({
     )
   }
 
-  // Android 与系统「降低透明度」高对比度实色浮层（无硬件模糊时使用不透明实底杜绝底字透叠）
+  // Android 12+ (API 31+) 高对比半透明玻璃浮层：Expo SDK 58 的 BlurView 在未绑定全局 blurTarget 时会自动回落 none，
+  // 因此直接使用半透明纸白/墨岩着色层配合高光描边，兼顾通透质感、零控制台告警与 Fabric 圆角稳定裁剪。
+  if (Platform.OS === 'android' && Number(Platform.Version) >= 31) {
+    const androidTint =
+      tintColor ??
+      (night ? 'rgba(22, 28, 38, 0.90)' : 'rgba(252, 250, 245, 0.92)')
+    return (
+      <View
+        style={[
+          {
+            backgroundColor: androidTint,
+            overflow: 'hidden',
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: night
+              ? 'rgba(255, 255, 255, 0.18)'
+              : 'rgba(32, 31, 27, 0.10)',
+          },
+          style,
+        ]}
+      >
+        {children}
+      </View>
+    )
+  }
+
+  // 低版本 Android 或系统「降低透明度」高对比度实色浮层（无硬件模糊时使用不透明实底杜绝底字透叠）
   return (
     <View
       style={[

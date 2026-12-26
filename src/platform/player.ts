@@ -13,19 +13,19 @@ import { AppState, Platform } from 'react-native'
 import type { AudioPlayer } from 'expo-audio'
 import { create } from 'zustand'
 import { scenario, subscribeScenario } from '@/data/scenarios'
-import { tracks } from '@/data/catalog'
 import {
   allTracks,
+  retainQueue,
   findTrack,
   isLocalTrack,
   updateLocalTrackDuration,
   type PlayableTrack,
 } from '@/data/localTracks'
+import { forgetRecent, recordListen, useRecents } from '@/data/visits'
 import { value, persist } from '@/data/library'
 import { advance, type Order } from '@/data/rules'
 
 type State = {
-  recent: string[]
   ids: string[]
   order: Order
   mode: number
@@ -40,7 +40,6 @@ const blank = (index = 0): Order => ({ index, history: [], remaining: [] })
 function restore(): State {
   const empty = {
     ids: [],
-    recent: [],
     order: blank(),
     position: 0,
     duration: 0,
@@ -52,13 +51,13 @@ function restore(): State {
   }
   try {
     const v = JSON.parse(value('session') ?? 'null')
-    const catalogTracks = allTracks()
+    const available = new Set(allTracks().map(track => track.id))
     if (
       v &&
       Array.isArray(v.ids) &&
-      v.ids.length <= catalogTracks.length &&
+      v.ids.length <= available.size &&
       new Set(v.ids).size === v.ids.length &&
-      v.ids.every((id: unknown) => catalogTracks.some((t) => t.id === id)) &&
+      v.ids.every((id: unknown) => typeof id === 'string' && available.has(id)) &&
       Number.isInteger(v.index) &&
       v.ids[v.index] &&
       [0, 1, 2].includes(v.mode) &&
@@ -81,17 +80,20 @@ function restore(): State {
 }
 export const useSession = create<State>(() => restore())
 const { getState: get, setState: set } = useSession
+retainQueue(get().ids)
 export function current(state: State): PlayableTrack | undefined {
   return findTrack(state.ids[state.order.index])
 }
 let foreground = AppState.currentState === 'active'
 let deadline: ReturnType<typeof setTimeout> | undefined
 let seekSequence = 0
+let resumeSequence = 0
 let engine: AudioPlayer | undefined,
   generation = 0,
   lastSaved = 0
 function checkpoint() {
   const { ids, order, position, mode, dismissed } = get()
+  retainQueue(ids)
   lastSaved = Date.now()
   try {
     persist(
@@ -167,8 +169,9 @@ async function loadAudio(): Promise<typeof import('expo-audio')> {
 }
 
 /**
- * 解析内置或本地导入曲目的播放源：
+ * 解析内置、本地导入或实时远端曲目的播放源：
  * - 本地导入曲目直接返回其持久化磁盘 file:// URI；
+ * - 实时远端曲目（Audius 开放流媒体）仅接受合法 HTTPS 直链；
  * - 内置打包音频优先解析为磁盘 file:// 地址，避免 iOS 开发包依赖 Metro HTTP 持续流播；
  * - Android 独立包原生资源（file:///android_res/ 或无 localUri）回落原始资源 ID。
  */
@@ -178,8 +181,18 @@ async function resolveTrackSource(
   if (isLocalTrack(track)) {
     return { uri: track.uri }
   }
-  const file = track.file
-  if (typeof file !== 'number') return file
+  if (
+    'streamUrl' in track &&
+    typeof track.streamUrl === 'string' &&
+    track.streamUrl.startsWith('https://')
+  ) {
+    return { uri: track.streamUrl }
+  }
+  const file = 'file' in track ? track.file : undefined
+  if (typeof file !== 'number') {
+    if (file) return file
+    throw Error('MISSING_AUDIO_SOURCE')
+  }
   try {
     const asset = await Asset.fromModule(file).downloadAsync()
     const uri = asset.localUri
@@ -248,6 +261,7 @@ async function start(position = 0, failedCount = 0) {
     })
     engine = p
     let started = false
+    let heardAt: number | undefined
     const ready = async () => {
       if (started || token !== generation) return
       started = true
@@ -290,8 +304,10 @@ async function start(position = 0, failedCount = 0) {
       if (token !== generation || get().loading) return
       // 只有原生播出才计入最近收听，暂停、失败和只看封面都不写入。
       const before = get()
-      if (!before.playing && status.playing && before.recent[0] !== t.id) {
-        set({ recent: [t.id, ...before.recent.filter((id) => id !== t.id)] })
+      // 每轮播放只写一次，清空后缓冲恢复或周期进度不得复活刚清掉的记录。
+      if (heardAt !== resumeSequence && status.playing && !status.isBuffering) {
+        heardAt = resumeSequence
+        recordListen(t)
       }
       const paused = before.playing && !status.playing
       // 原生播放器切换缓冲区时可能短暂返回无效时间，保留最近有效进度。
@@ -313,9 +329,12 @@ async function start(position = 0, failedCount = 0) {
       })
       if (paused || Date.now() - lastSaved >= 10000) checkpoint()
     })
-    deadline = setTimeout(() => {
-      if (token === generation && get().loading) fail()
-    }, 8000)
+    deadline = setTimeout(
+      () => {
+        if (token === generation && get().loading) fail()
+      },
+      'streamUrl' in t ? 12000 : 8000,
+    )
     // 防御同步失败：若底层在注册监听前已进入失败态，立即熔断而非苦等超时。
     const initial = p.currentStatus
     if (initial?.error || initial?.playbackState === 'failed') {
@@ -331,41 +350,34 @@ async function start(position = 0, failedCount = 0) {
 }
 /** 只返回实际播放过的曲目，按最近收听时间倒序排列。 */
 export function useRecentSongs() {
-  return useSession((state) => state.recent)
-}
-
-/** 清除本次打开期间的收听足迹，不影响当前播放或收藏。 */
-export function clearRecentSongs() {
-  set({ recent: [] })
+  const songs = useRecents(state => state.songs)
+  const available = new Set(allTracks().map(track => track.id))
+  return songs.map(row => row.id).filter(id => available.has(id))
 }
 
 function validQueue(ids: string[], index: number) {
-  const catalogTracks = allTracks()
+  const available = new Set(allTracks().map(track => track.id))
   return (
     Number.isInteger(index) &&
     index >= 0 &&
     index < ids.length &&
-    ids.length <= Math.max(tracks.length, catalogTracks.length) &&
+    ids.length <= available.size &&
     new Set(ids).size === ids.length &&
-    ids.every((id) => catalogTracks.some((t) => t.id === id))
+    ids.every(id => available.has(id))
   )
 }
 
 /** 移除已被删除的本地曲目，防止队列或最近收听残留失效项。 */
 export function purgeTrackFromSession(id: string) {
   const state = get()
-  const nextRecent = state.recent.filter((item) => item !== id)
-  if (!state.ids.includes(id)) {
-    if (nextRecent.length !== state.recent.length) set({ recent: nextRecent })
-    return
-  }
+  forgetRecent('track', id)
+  if (!state.ids.includes(id)) return
   const activeId = state.ids[state.order.index]
   const nextIds = state.ids.filter((item) => item !== id)
   if (!nextIds.length) {
     dispose()
     set({
       ids: [],
-      recent: nextRecent,
       order: blank(0),
       position: 0,
       duration: 0,
@@ -381,7 +393,6 @@ export function purgeTrackFromSession(id: string) {
     dispose()
     set({
       ids: nextIds,
-      recent: nextRecent,
       order: blank(Math.min(state.order.index, nextIds.length - 1)),
       position: 0,
       duration: 0,
@@ -393,7 +404,7 @@ export function purgeTrackFromSession(id: string) {
     return
   }
   const nextIndex = Math.max(0, nextIds.indexOf(activeId))
-  set({ ids: nextIds, recent: nextRecent, order: blank(nextIndex) })
+  set({ ids: nextIds, order: blank(nextIndex) })
   checkpoint()
 }
 
@@ -508,6 +519,7 @@ export function toggle() {
     return
   }
   try {
+    resumeSequence++
     engine.play()
   } catch {
     recordFault('audioSession')

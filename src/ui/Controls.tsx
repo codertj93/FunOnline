@@ -5,20 +5,24 @@
  * 统一封装为自动响应全局日夜主题、无障碍与 48pt 触控热区的标准原语，
  * 避免各页面散落重复样式与硬编码色值。
  */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode, type RefObject } from 'react'
 import {
   StyleSheet,
+  useWindowDimensions,
   Text,
   TextInput,
   View,
   type KeyboardTypeOptions,
   type ReturnKeyTypeOptions,
   type StyleProp,
+  type TextInputContentSizeChangeEvent,
+  type TextInputInstance,
+  type TextInputSelectionChangeEvent,
   type ViewStyle,
 } from 'react-native'
 import { ChevronRight, Close, type AppIcon } from './icons'
 import { SpringPressable } from './Motion'
-import { useTheme } from './theme'
+import { radii, useTheme } from './theme'
 import { tapLight, tapSelection } from './haptics'
 
 /** 标准化区块标题栏：左侧展示区块主标题，右侧可选挂载操作按钮（如「全部」「新建」）。 */
@@ -112,7 +116,7 @@ export function ListRow({
           paddingVertical: 11,
           minHeight: 58,
           backgroundColor: selected ? colors.soft : 'transparent',
-          borderRadius: selected ? 12 : 0,
+          borderRadius: selected ? radii.chip : 0,
         },
         style,
       ]}
@@ -178,7 +182,7 @@ export function SettingRow({
           style={{
             width: 34,
             height: 34,
-            borderRadius: 10,
+            borderRadius: radii.thumb,
             borderCurve: 'continuous',
             backgroundColor: danger ? 'rgba(178, 47, 36, 0.14)' : colors.soft,
             alignItems: 'center',
@@ -241,6 +245,12 @@ export function TextField({
   keyboardType,
   returnKeyType,
   onSubmitEditing,
+  onFocus,
+  onBlur,
+  onContentSizeChange,
+  onSelectionChange,
+  scrollEnabled,
+  inputRef,
   autoFocus = false,
   errorText,
 }: {
@@ -255,10 +265,17 @@ export function TextField({
   keyboardType?: KeyboardTypeOptions
   returnKeyType?: ReturnKeyTypeOptions
   onSubmitEditing?: () => void
+  onFocus?: () => void
+  onBlur?: () => void
+  onContentSizeChange?: (e: TextInputContentSizeChangeEvent) => void
+  onSelectionChange?: (e: TextInputSelectionChangeEvent) => void
+  scrollEnabled?: boolean
+  inputRef?: RefObject<TextInputInstance | null>
   autoFocus?: boolean
   errorText?: string
 }) {
   const { colors, styles } = useTheme()
+  const [focused, setFocused] = useState(false)
   const count = Array.from(value).length
   return (
     <View style={{ gap: 6 }}>
@@ -282,15 +299,20 @@ export function TextField({
           flexDirection: 'row',
           alignItems: multiline ? 'flex-start' : 'center',
           backgroundColor: colors.white,
-          borderColor: errorText ? colors.red : colors.line,
-          borderWidth: 1,
-          borderRadius: 14,
+          borderColor: errorText
+            ? colors.red
+            : focused
+              ? colors.green
+              : colors.line,
+          borderWidth: focused || errorText ? 1.5 : 1,
+          borderRadius: radii.control,
           borderCurve: 'continuous',
           paddingLeft: 14,
           paddingRight: !multiline && value.length > 0 ? 4 : 14,
         }}
       >
         <TextInput
+          ref={inputRef}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
@@ -300,6 +322,17 @@ export function TextField({
           keyboardType={keyboardType}
           returnKeyType={returnKeyType}
           onSubmitEditing={onSubmitEditing}
+          onFocus={() => {
+            setFocused(true)
+            onFocus?.()
+          }}
+          onBlur={() => {
+            setFocused(false)
+            onBlur?.()
+          }}
+          onContentSizeChange={onContentSizeChange}
+          onSelectionChange={onSelectionChange}
+          scrollEnabled={scrollEnabled}
           textAlignVertical={multiline ? 'top' : 'center'}
           style={{
             flex: 1,
@@ -346,11 +379,13 @@ export function ChoicePills<T extends string>({
   stretch?: boolean
 }) {
   const { colors, styles } = useTheme()
+  const { fontScale, width } = useWindowDimensions()
+  const equalWidth = stretch && fontScale <= 1.15 && width >= 375
   return (
     <View
       style={{
         flexDirection: 'row',
-        flexWrap: stretch ? 'nowrap' : 'wrap',
+        flexWrap: 'wrap',
         gap: 8,
       }}
     >
@@ -367,10 +402,12 @@ export function ChoicePills<T extends string>({
               onChange(opt.value)
             }}
             style={{
-              flex: stretch ? 1 : undefined,
+              flex: equalWidth ? 1 : undefined,
+              maxWidth: '100%',
+              paddingVertical: 6,
               minHeight: 44,
               paddingHorizontal: 14,
-              borderRadius: 12,
+              borderRadius: radii.chip,
               borderCurve: 'continuous',
               alignItems: 'center',
               justifyContent: 'center',
@@ -380,10 +417,10 @@ export function ChoicePills<T extends string>({
             }}
           >
             <Text
-              numberOfLines={1}
               style={[
                 styles.note,
                 {
+                  textAlign: 'center',
                   fontWeight: active ? '700' : '500',
                   color: active ? colors.onPrimary : colors.ink,
                 },

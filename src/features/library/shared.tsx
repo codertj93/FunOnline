@@ -17,6 +17,7 @@ import Animated, {
 import { router } from 'expo-router'
 import { Heart, Offline } from '@/ui/icons'
 import { favorite, useLibrary, type Entry, updateHistory } from '@/data/library'
+import { rememberRemoteFavorite } from '@/data/live'
 import { Icon, Page, Head, Empty, Button, useTheme } from '@/ui'
 import { dialog, toast } from '@/ui/Overlay'
 import { w } from '@/ui/words'
@@ -35,7 +36,7 @@ export function Gone() {
       <Empty
         icon={Offline}
         title={w.missing}
-        body={w.details.withdrawn}
+        body={w.goneBody}
         action={<Button label={w.home} onPress={() => router.replace('/')} />}
       />
     </Page>
@@ -91,6 +92,7 @@ export function Like({ kind, id, dark = false }: Entry & { dark?: boolean }) {
               return
             }
             if (!liked) {
+              rememberRemoteFavorite(kind, id)
               pop.set(
                 withSequence(
                   withSpring(1.26, {

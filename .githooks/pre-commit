@@ -1,0 +1,3 @@
+#!/bin/sh
+# 每次提交都验证暂存内容，避免分发后又修改客户端，或只暂存部分构建输入。
+exec python3 scripts/verify_distribution.py --staged

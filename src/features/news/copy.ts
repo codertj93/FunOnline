@@ -37,6 +37,8 @@ export const copy = {
   cameraUnavailable: '当前设备暂不支持拍照，请改用相册选图',
   coverPickError: '读取图片失败，请重试',
   saveNote: '保存随笔',
+  saveShort: '保存',
+  hideKeyboard: '收起键盘',
   noteSaved: '随笔已保存到本机',
   noteUpdated: '随笔已更新',
   noteSaveFail: '保存失败，请检查标题与正文后重试',

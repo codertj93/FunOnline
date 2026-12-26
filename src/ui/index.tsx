@@ -7,8 +7,10 @@
  *   自动订阅全局主题，满足 iOS ≥44pt / Android ≥48dp 触控热区、动态字体放大与读屏无障碍规范。
  */
 import { usePane } from '@/ui/Window'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  Keyboard,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -19,18 +21,20 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
-import { Image } from 'expo-image'
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useScrollToTop } from 'expo-router'
 import { ChevronLeft, type AppIcon } from '@/ui/icons'
-import type { ScrollAnchor, SwipeConfig } from './Feed'
 import { LiquidSurface, useFloatingClearance } from './Glass'
 import { tapLight } from './haptics'
+import { type SharedValue } from 'react-native-reanimated'
 import { EditorialLoader, SlidingSegments, SpringPressable } from './Motion'
-import { SegmentSwipe } from './SegmentSwipe'
+import { type MediaPlaceholderKind } from './Placeholder'
+import { RemoteImage, type MediaSource } from './RemoteImage'
 import {
   buildTypography,
   lightPalette,
+  pageGutter,
+  radii,
   useTheme,
   useThemeMode,
   setThemeMode,
@@ -43,6 +47,44 @@ export const c = lightPalette
 
 /** 静态浅色默认排版样式表（页面内请优先使用 useTheme().styles 以自动响应深浅主题） */
 export const s = buildTypography(lightPalette)
+
+/**
+ * 同步安全区根容器（SafeScreen）
+ * 直接读取已缓存的 useSafeAreaInsets() 应用内边距，根治 Android Edge-to-Edge 懒挂载标签首帧状态栏重叠。
+ */
+export function SafeScreen({
+  children,
+  bottom = false,
+  dark = false,
+  style,
+}: {
+  children: ReactNode
+  bottom?: boolean
+  dark?: boolean
+  style?: StyleProp<ViewStyle>
+}) {
+  const { colors } = useTheme()
+  const { frame } = usePane(bottom)
+  const insets = useSafeAreaInsets()
+  return (
+    <View
+      style={[
+        frame,
+        {
+          flex: 1,
+          backgroundColor: dark ? colors.dark : colors.paper,
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          paddingBottom: bottom ? insets.bottom : 0,
+        },
+        style,
+      ]}
+    >
+      {children}
+    </View>
+  )
+}
 
 /**
  * 一级页固定导航由安全区容器托管。左右等宽保留标题中轴，短横屏优先给内容让位。
@@ -73,7 +115,7 @@ export function HomeBar({
           alignSelf: 'center',
           width: '100%',
           maxWidth: 780,
-          paddingHorizontal: usable < 360 ? 10 : 14,
+          paddingHorizontal: pageGutter(usable),
           paddingVertical: 4,
         }}
       >
@@ -86,7 +128,6 @@ export function HomeBar({
               {
                 flex: 1,
                 textAlign: 'left',
-                paddingLeft: 6,
                 fontSize: compact ? 22 : 28,
                 lineHeight: 36,
               },
@@ -97,10 +138,10 @@ export function HomeBar({
           {compact && children ? (
             <View style={{ maxWidth: '70%' }}>{children}</View>
           ) : null}
-          {action}
+          {action ? <View style={{ marginRight: -6 }}>{action}</View> : null}
         </View>
         {!compact && children ? (
-          <View style={{ paddingTop: 2 }}>{children}</View>
+          <View style={{ paddingTop: 2, marginHorizontal: -12 }}>{children}</View>
         ) : null}
       </View>
     </View>
@@ -113,78 +154,44 @@ export function HomeBar({
  */
 export function Page({
   navigation,
-  swipe,
   children,
   refresh,
   loading = false,
   dark = false,
   bottom = false,
-  anchor,
 }: {
   navigation?: ReactNode
-  swipe?: SwipeConfig
   children: ReactNode
   refresh?: () => void
   loading?: boolean
   dark?: boolean
   bottom?: boolean
-  anchor?: ScrollAnchor
 }) {
   const { colors } = useTheme()
   const ref = useRef<ScrollViewInstance>(null)
-  const anchorKey = anchor?.key
-  const getAnchor = anchor?.get
   useScrollToTop(ref)
-  useEffect(() => {
-    if (anchorKey === undefined || !getAnchor) return
-    const y = getAnchor(anchorKey)
-    ref.current?.scrollTo({ y, animated: false })
-  }, [anchorKey, getAnchor])
   const { usable: width, frame } = usePane(bottom)
   const floatingBottom = useFloatingClearance(true)
-
-  const scrollNode = (
-    <ScrollView
-      ref={ref}
-      onScroll={
-        anchor
-          ? (event) => {
-              anchor.set(
-                anchor.key,
-                Math.max(0, event.nativeEvent.contentOffset.y),
-              )
-            }
-          : undefined
-      }
-      scrollEventThrottle={80}
-      scrollIndicatorInsets={{ bottom: bottom ? 0 : floatingBottom }}
-      automaticallyAdjustKeyboardInsets
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      showsVerticalScrollIndicator={false}
-      refreshControl={
-        refresh ? (
-          <RefreshControl
-            refreshing={loading}
-            onRefresh={refresh}
-            tintColor={dark ? colors.lime : colors.green}
-            colors={[colors.green]}
-          />
-        ) : undefined
-      }
-      contentContainerStyle={{
-        paddingHorizontal: width < 360 ? 16 : width >= 600 ? 24 : 20,
-        paddingTop: 10,
-        paddingBottom: bottom ? 40 : floatingBottom,
-        maxWidth: 780,
-        width: '100%',
-        alignSelf: 'center',
-        gap: 18,
-      }}
-    >
-      {children}
-    </ScrollView>
-  )
+  // Android Edge-to-Edge 下 ScrollView 不支持 automaticallyAdjustKeyboardInsets，手动补充真实键盘高度
+  const [androidKeyboard, setAndroidKeyboard] = useState(0)
+  useEffect(() => {
+    if (Platform.OS !== 'android') return
+    const show = Keyboard.addListener('keyboardDidShow', (e) => {
+      setAndroidKeyboard(e.endCoordinates?.height ?? 0)
+    })
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      setAndroidKeyboard(0)
+    })
+    return () => {
+      show.remove()
+      hide.remove()
+    }
+  }, [])
+  const baseBottom = bottom ? 40 : floatingBottom
+  const contentBottom =
+    Platform.OS === 'android' && androidKeyboard > 0
+      ? androidKeyboard + 32
+      : baseBottom
 
   return (
     <SafeAreaView
@@ -194,17 +201,36 @@ export function Page({
       style={[frame, { flex: 1, backgroundColor: dark ? colors.dark : colors.paper }]}
     >
       {navigation}
-      {swipe ? (
-        <SegmentSwipe
-          index={swipe.index}
-          count={swipe.count}
-          onChange={swipe.onChange}
-        >
-          {scrollNode}
-        </SegmentSwipe>
-      ) : (
-        scrollNode
-      )}
+      <ScrollView
+        ref={ref}
+        scrollEventThrottle={80}
+        scrollIndicatorInsets={{ bottom: bottom ? 0 : floatingBottom }}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          refresh ? (
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={refresh}
+              tintColor={dark ? colors.lime : colors.green}
+              colors={[colors.green]}
+            />
+          ) : undefined
+        }
+        contentContainerStyle={{
+          paddingHorizontal: pageGutter(width),
+          paddingTop: 10,
+          paddingBottom: contentBottom,
+          maxWidth: 780,
+          width: '100%',
+          alignSelf: 'center',
+          gap: 18,
+        }}
+      >
+        {children}
+      </ScrollView>
     </SafeAreaView>
   )
 }
@@ -353,10 +379,10 @@ export function Button({
       style={{
         flexDirection: 'row',
         gap: 8,
-        minHeight: 52,
+        minHeight: 50,
         backgroundColor: bg,
         paddingHorizontal: 18,
-        borderRadius: 14,
+        borderRadius: radii.control,
         borderCurve: 'continuous',
         justifyContent: 'center',
         alignItems: 'center',
@@ -459,7 +485,7 @@ export function Badge({
         alignSelf: 'flex-start',
         paddingHorizontal: 10,
         paddingVertical: 4,
-        borderRadius: 999,
+        borderRadius: radii.pill,
         backgroundColor: bg,
       }}
     >
@@ -487,7 +513,7 @@ export function Card({
       style={[
         {
           backgroundColor: colors.white,
-          borderRadius: 18,
+          borderRadius: radii.card,
           borderCurve: 'continuous',
           borderWidth: StyleSheet.hairlineWidth,
           borderColor: colors.line,
@@ -504,17 +530,19 @@ export function Card({
   )
 }
 
-/** 平滑滑动分段栏（Segments）：委托给 UI 线程驱动的 SlidingSegments */
+/** 平滑滑动分段栏（Segments）：委托给 UI 线程驱动的 SlidingSegments，支持 TabPager 连续 progress 1:1 联动 */
 export function Segments({
   items,
   active,
   select,
   dark,
+  progress,
 }: {
   items: string[]
   active: number
   select: (n: number) => void
   dark?: boolean
+  progress?: SharedValue<number>
 }) {
   return (
     <SlidingSegments
@@ -522,17 +550,17 @@ export function Segments({
       active={active}
       select={select}
       dark={dark}
+      progress={progress}
     />
   )
 }
 
-/** 支持内置静态资源 ID 或本机持久化 file:// 图片地址。 */
-export type MediaSource = number | { uri: string }
+/** 支持内置静态资源 ID 或本机持久化 file:// / 远端 https:// 图片地址。 */
+export type { MediaSource }
 
 /**
  * 统一作品图像容器（Picture）
- * 结合 expo-image 内存回收键（recyclingKey）与平滑淡入过渡，
- * 固定宽高比防止长列表滚动时高度跳动。
+ * 委托底层 RemoteImage 统一处理缓存、骨架屏加载态与失败态兜底占位图，并约束统一宽高比与连续圆角。
  */
 export function Picture({
   src,
@@ -540,27 +568,22 @@ export function Picture({
   radius = 12,
   focusY = 50,
   priority = 'normal',
+  kind = 'photo',
 }: {
   src: MediaSource
   ratio?: number
   radius?: number
   focusY?: number
   priority?: 'normal' | 'high'
+  kind?: MediaPlaceholderKind
 }) {
   const { colors } = useTheme()
-  // 本地 file:// 图片直接传原始 string URI，确保重绘引用稳定且首帧即时渲染不重复淡入
-  const isLocalUri = typeof src !== 'number'
-  const source = isLocalUri ? src.uri : src
   return (
-    <Image
-      source={source}
-      recyclingKey={String(source)}
+    <RemoteImage
+      src={src}
+      kind={kind}
       priority={priority}
       contentPosition={{ top: `${focusY}%`, left: '50%' }}
-      cachePolicy={isLocalUri ? 'memory-disk' : 'memory'}
-      transition={isLocalUri ? 0 : 180}
-      accessible={false}
-      contentFit="cover"
       style={{
         width: '100%',
         aspectRatio: ratio,
@@ -569,38 +592,6 @@ export function Picture({
         backgroundColor: colors.tint,
       }}
     />
-  )
-}
-
-/** 响应式双列/三列网格（Grid）：360px 以下双列，600px 以上自动升级为三列 */
-export function Grid({
-  children,
-  compact = false,
-}: {
-  children: ReactNode[]
-  compact?: boolean
-}) {
-  const { styles } = useTheme()
-  const { usable: width } = usePane()
-  const columns = width >= 600 || (compact && width >= 360) ? 3 : 2
-  return (
-    <View style={{ gap: 14 }}>
-      {Array.from(
-        { length: Math.ceil(children.length / columns) },
-        (_, row) => (
-          <View
-            key={row}
-            style={[styles.row, { alignItems: 'flex-start', gap: 12 }]}
-          >
-            {Array.from({ length: columns }, (_, i) => (
-              <View key={i} style={{ flex: 1 }}>
-                {children[row * columns + i]}
-              </View>
-            ))}
-          </View>
-        ),
-      )}
-    </View>
   )
 }
 
@@ -620,7 +611,7 @@ export function Empty({
   return (
     <View
       style={{
-        paddingVertical: 56,
+        paddingVertical: 52,
         paddingHorizontal: 20,
         gap: 12,
         alignItems: 'center',
@@ -631,7 +622,7 @@ export function Empty({
           style={{
             width: 56,
             height: 56,
-            borderRadius: 18,
+            borderRadius: radii.card,
             borderCurve: 'continuous',
             backgroundColor: colors.soft,
             alignItems: 'center',
@@ -655,9 +646,11 @@ export function Empty({
   )
 }
 
-/** 统一导出主题钩子与规范化业务控件，供全应用一站式引入 */
+/** 统一导出主题钩子、设计令牌与规范化业务控件，供全应用一站式引入 */
 export {
   tapLight,
+  radii,
+  pageGutter,
   useTheme,
   useThemeMode,
   setThemeMode,

@@ -4,6 +4,10 @@
  * 覆盖：搜索词 1–40 码点裁剪、最近 10 条大小写无关去重、壁纸排序、外链 HTTPS 域名白名单、
  * 意见反馈 10–500 码点与邮箱校验、播放队列三模式推进（含随机整轮无重复洗牌）及滑动手势判向。
  */
+/** 与网关 Id、SQLite 收藏及本地内容生成器保持一致。 */
+export const validId = (v: unknown): v is string =>
+  typeof v === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(v)
+
 export function term(raw: string) {
   const t = raw.trim()
   return Array.from(t).length <= 40 ? t : ''
@@ -31,6 +35,23 @@ export function filtered<
       )
     : group
 }
+/** 允许在系统浏览器中打开的参考原文与开放内容来源白名单（仅接受严格精确匹配的 HTTPS 主机）。 */
+const ALLOWED_EXTERNAL_HOSTS = new Set([
+  'docs.expo.dev',
+  'sspai.com',
+  'www.ifanr.com',
+  'ifanr.com',
+  'www.toodaylab.com',
+  'toodaylab.com',
+  'hitokoto.cn',
+  'unsplash.com',
+  'picsum.photos',
+  'commons.wikimedia.org',
+  'www.bing.com',
+  'cn.bing.com',
+  'audius.co',
+])
+
 export function allowedURL(url: string) {
   try {
     const parsed = new URL(url)
@@ -38,7 +59,7 @@ export function allowedURL(url: string) {
       parsed.protocol === 'https:' &&
       !parsed.username &&
       !parsed.password &&
-      parsed.host === 'docs.expo.dev'
+      ALLOWED_EXTERNAL_HOSTS.has(parsed.host)
     )
   } catch {
     return false

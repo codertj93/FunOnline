@@ -2,13 +2,22 @@
  * N1 · 阅读首页、个人随笔与频道页
  *
  * 演进特性：
- * - 固定顶栏与分段条绝不跟随横向手势位移，通过 Feed 内置 swipe 实现丝滑零抖动切段；
- * - 新增「我的随笔」独立分段与右上角「写随笔」入口，支持本地创作、编辑、删除与自动草稿恢复；
- * - 全量接入全局日夜主题（useTheme），频道页与列表卡片自动适配深浅外观。
+ * - 采用原生水平分页容器（TabPager）挂载 4 个独立虚拟化列表（精选 / 摄影 / 随笔 / 我的随笔），
+ *   手势拖拽时相邻页面 1:1 跟手滑入，顶部标题高亮与橙色指示条通过 UI 线程连续 progress 实时同步，
+ *   彻底根治单列表替换数据源引起的切段抖动；
+ * - 支持「我的随笔」本地创作、编辑、删除与自动草稿恢复，并全量接入全局日夜主题。
  */
+import { useCallback, useState } from 'react'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Text, View } from 'react-native'
-import { art, articles, useCatalog } from '@/data/catalog'
+import {
+  articleCoverSource,
+  refreshLiveContent,
+  shouldShowSkeleton,
+  useLiveArticles,
+  useLiveStatus,
+} from '@/data/live'
+import type { CatalogArticle } from '@/data/liveSources'
 import { useLibrary } from '@/data/library'
 import {
   deleteLocalNote,
@@ -17,7 +26,6 @@ import {
   type LocalNote,
 } from '@/data/notes'
 import { deleteNoteCoverFile } from '@/platform/pickCoverImage'
-import { noFeed } from '@/data/scenarios'
 import {
   Badge,
   Button,
@@ -28,54 +36,64 @@ import {
   Icon,
   Page,
   Picture,
+  radii,
+  SafeScreen,
   Segments,
   Tap,
   useTheme,
 } from '@/ui'
 import { ChannelList, Check, Edit, Journal, Plus, Trash } from '@/ui/icons'
-import { Feed, useScrollAnchor } from '@/ui/Feed'
+import { FeedList } from '@/ui/Feed'
+import { NewsSkeleton } from '@/ui/Skeleton'
+import { TabPager, useTabPager } from '@/ui/TabPager'
 import { dialog, toast } from '@/ui/Overlay'
 import { usePane } from '@/ui/Window'
 import { w } from '@/ui/words'
-import { ScenarioNotice, useScenario } from '../Scenarios'
 import { back, Like } from '../library/shared'
 import { copy } from './copy'
 import { readingList, sectionNumber } from './model'
 
 export { Article } from './Article'
 
-type ReadingEntry = (typeof articles)[number] | LocalNote
+type ReadingEntry = CatalogArticle | LocalNote
 
-/** 阅读首页。支持精选/摄影/随笔/我的随笔四段切换与个人随笔本地创作。 */
+/** 阅读首页。四段独立分页原生滑动 + UI 线程标题联动，零抖动。 */
 export function News() {
   const { colors, styles: s } = useTheme()
   const params = useLocalSearchParams<{ section?: string; segment?: string }>()
   const channel = sectionNumber(params.section, w.channels.length)
-  const section = sectionNumber(params.segment, copy.sections.length)
-  const choose = (i: number) => router.setParams({ segment: String(i) })
+  const routeSegment = sectionNumber(params.segment, copy.sections.length)
+  // 用路由快照配对本地分段态，外部路由变化（如频道筛选返回）即时同步且手势切段不触发路由重排
+  const [selection, setSelection] = useState({
+    route: routeSegment,
+    value: routeSegment,
+  })
+  const section =
+    selection.route === routeSegment ? selection.value : routeSegment
+  const setSection = useCallback(
+    (next: number) => setSelection({ route: routeSegment, value: next }),
+    [routeSegment],
+  )
+
+  const pager = useTabPager(copy.sections.length, section, setSection)
   const { read } = useLibrary()
   const localNotes = useLocalNotes()
-  const mode = useScenario()
-  const anchor = useScrollAnchor(channel * copy.sections.length + section)
-  const q = useCatalog('articles')
+  const liveArticles = useLiveArticles()
+  const { refreshing, sourceState, liveArticlesCount } = useLiveStatus()
+  const showSkeleton = shouldShowSkeleton({
+    sourceState,
+    refreshing,
+    hasDomainLiveItems: liveArticlesCount > 0,
+  })
   const isMyNotes = section === 3
-
-  const items: ReadingEntry[] = isMyNotes
-    ? localNotes
-    : readingList(
-        noFeed(mode) ? [] : (q.data ?? []),
-        section,
-        channel ? w.channels[channel] : undefined,
-        mode === 'withdrawn' ? articles[0].id : undefined,
-      )
 
   const { fontScale, usable: width } = usePane()
   const stacked = fontScale >= 1.4 || width < 340
 
-  function open(id: string) {
+  function open(id: string, tabIndex: number) {
     router.push({
       pathname: '/news/article/[id]',
-      params: { id, channel: String(channel), segment: String(section) },
+      params: { id, channel: String(channel), segment: String(tabIndex) },
     })
   }
 
@@ -94,244 +112,283 @@ export function News() {
     }
   }
 
-  return (
-    <Feed<ReadingEntry>
-      swipe={{ index: section, count: copy.sections.length, onChange: choose }}
-      navigation={
-        <HomeBar
-          title={copy.reading}
-          action={
-            <View style={s.row}>
-              <Icon
-                icon={Edit}
-                surface
-                label={copy.writeNote}
-                onPress={() => router.push('/news/compose')}
-              />
-              {!isMyNotes ? (
-                <Icon
-                  icon={ChannelList}
-                  label={
-                    channel ? copy.choose(w.channels[channel]) : w.channel
-                  }
-                  onPress={() =>
-                    router.push({
-                      pathname: '/news/channels',
-                      params: { current: String(channel) },
-                    })
-                  }
-                />
-              ) : null}
-            </View>
-          }
-        >
-          <Segments items={copy.sections} active={section} select={choose} />
-        </HomeBar>
-      }
-      items={items}
-      keyOf={(item) => item.id}
-      gap={12}
-      render={(item, i) => {
-        const isNote = 'isLocal' in item && item.isLocal
-        const seen = !isNote && read.includes(item.id)
-        const label = [
-          item.title,
-          item.channel,
-          item.date,
-          seen ? w.read : '',
-        ].join(' ')
+  function renderReadingEntry(
+    item: ReadingEntry,
+    i: number,
+    tabIndex: number,
+  ) {
+    const isNote = 'isLocal' in item
+    const seen = !isNote && read.includes(item.id)
+    const label = [
+      item.title,
+      item.channel,
+      item.date,
+      seen ? w.read : '',
+    ].join(' ')
 
-        if (isNote) {
-          return (
-            <Card style={{ padding: 14, gap: 10 }}>
-              <Tap
-                label={label}
-                onPress={() => open(item.id)}
-                style={{
-                  flexDirection: stacked ? 'column' : 'row',
-                  gap: 14,
-                  alignItems: stacked ? 'stretch' : 'center',
-                }}
-              >
-                <View style={{ width: stacked ? '100%' : 96 }}>
-                  <Picture
-                    src={noteCoverSource(item)}
-                    ratio={stacked ? 2 : 1.15}
-                    radius={8}
-                  />
-                </View>
-                <View style={{ flex: stacked ? undefined : 1, gap: 6 }}>
-                  <View style={s.spread}>
-                    <Badge text={item.channel} />
-                    <Text style={s.caption}>{item.date}</Text>
-                  </View>
-                  <Text
-                    numberOfLines={2}
-                    style={[s.label, { fontSize: 17, lineHeight: 24 }]}
-                  >
-                    {item.title}
-                  </Text>
-                  <Text numberOfLines={2} style={s.caption}>
-                    {item.body}
-                  </Text>
-                </View>
-              </Tap>
-              <View
-                style={[
-                  s.spread,
-                  {
-                    paddingTop: 6,
-                    borderTopWidth: 0.5,
-                    borderColor: colors.line,
-                  },
-                ]}
-              >
-                <Text style={s.caption}>{copy.noteSource}</Text>
-                <View style={[s.row, { gap: 2 }]}>
-                  <Icon
-                    icon={Edit}
-                    size={18}
-                    color={colors.muted}
-                    label={copy.editNote}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/news/compose',
-                        params: { id: item.id },
-                      })
-                    }
-                  />
-                  <Like kind="articles" id={item.id} />
-                  <Icon
-                    icon={Trash}
-                    size={18}
-                    color={colors.muted}
-                    label={w.remove}
-                    onPress={() => void removeNote(item)}
-                  />
-                </View>
-              </View>
-            </Card>
-          )
-        }
-
-        if (i === 0)
-          return (
-            <Tap
-              label={label}
-              style={{ gap: 12 }}
-              onPress={() => open(item.id)}
-            >
+    if ('isLocal' in item) {
+      return (
+        <Card style={{ padding: 14, gap: 10 }}>
+          <Tap
+            label={label}
+            onPress={() => open(item.id, tabIndex)}
+            style={{
+              flexDirection: stacked ? 'column' : 'row',
+              gap: 14,
+              alignItems: stacked ? 'stretch' : 'center',
+            }}
+          >
+            <View style={{ width: stacked ? '100%' : 96 }}>
               <Picture
-                src={art[item.pic]}
-                ratio={1.64}
-                radius={8}
-                focusY={item.pic === 7 ? 72 : 50}
+                src={noteCoverSource(item)}
+                ratio={stacked ? 2 : 1.15}
+                radius={radii.thumb}
+                kind="article"
               />
-              <View style={s.spread}>
-                <Text style={s.eyebrow}>
-                  {item.channel}　/　{copy.number(i + 1)}
-                </Text>
-                <Text style={s.caption}>
-                  {item.date}
-                  {seen ? ' · ' + w.read : ''}
-                </Text>
+            </View>
+            <View style={{ flex: stacked ? undefined : 1, gap: 6 }}>
+              <View style={[s.spread, { flexWrap: 'wrap' }]}>
+                <Badge text={item.channel} />
+                <Text style={s.caption}>{item.date}</Text>
               </View>
               <Text
-                style={[
-                  s.feature,
-                  { fontSize: 25, lineHeight: 34 },
-                  seen && { color: colors.muted },
-                ]}
+                style={[s.label, { fontSize: 17, lineHeight: 24 }]}
               >
                 {item.title}
               </Text>
-            </Tap>
-          )
-        return (
-          <View style={[s.row, s.rule, { paddingBottom: 12 }]}>
-            <Tap
-              label={label}
-              onPress={() => open(item.id)}
-              style={{
-                flex: 1,
-                flexDirection: stacked ? 'column' : 'row',
-                gap: 14,
-                alignItems: stacked ? 'stretch' : 'center',
-              }}
-            >
-              <View style={{ width: stacked ? '100%' : 99 }}>
-                <Picture
-                  src={art[item.pic]}
-                  ratio={stacked ? 2 : 1.18}
-                  radius={6}
-                />
-              </View>
-              <View style={{ flex: stacked ? undefined : 1, gap: 6 }}>
-                <Text
-                  style={[
-                    s.label,
-                    { fontSize: 17, lineHeight: 24 },
-                    seen && { color: colors.muted },
-                  ]}
-                >
-                  {item.title}
-                </Text>
-                <Text style={s.caption}>
-                  {item.channel} · {item.date.slice(5)}
-                  {seen ? ' · ' + w.read : ''}
-                </Text>
-              </View>
-            </Tap>
-            <Like kind="articles" id={item.id} />
+              <Text numberOfLines={2} style={s.caption}>
+                {item.body}
+              </Text>
+            </View>
+          </Tap>
+          <View
+            style={[
+              s.spread,
+              {
+                paddingTop: 6,
+                borderTopWidth: 0.5,
+                borderColor: colors.line,
+              },
+            ]}
+          >
+            <Text style={s.caption}>{copy.noteSource}</Text>
+            <View style={[s.row, { gap: 2 }]}>
+              <Icon
+                icon={Edit}
+                size={18}
+                color={colors.muted}
+                label={copy.editNote}
+                onPress={() =>
+                  router.push({
+                    pathname: '/news/compose',
+                    params: { id: item.id },
+                  })
+                }
+              />
+              <Like kind="articles" id={item.id} />
+              <Icon
+                icon={Trash}
+                size={18}
+                color={colors.muted}
+                label={w.remove}
+                onPress={() => void removeNote(item)}
+              />
+            </View>
           </View>
-        )
-      }}
-      anchor={anchor}
-      refresh={isMyNotes ? undefined : q.refetch}
-      loading={!isMyNotes && q.isFetching}
-      footer={
-        !isMyNotes && !noFeed(mode) ? (
-          <Text style={[s.caption, { textAlign: 'center' }]}>{w.sample}</Text>
-        ) : null
-      }
-    >
-      <ScenarioNotice />
-      {isMyNotes && items.length > 0 ? (
-        <Button
-          soft
-          icon={Plus}
-          label={copy.writeNote}
-          onPress={() => router.push('/news/compose')}
-        />
-      ) : null}
-      {!isMyNotes && channel > 0 && (
+        </Card>
+      )
+    }
+
+    if (i === 0) {
+      return (
         <Tap
-          label={copy.reset}
-          onPress={() => router.setParams({ section: '0' })}
-          style={[s.spread, { minHeight: 48 }]}
+          label={label}
+          style={{ gap: 12 }}
+          onPress={() => open(item.id, tabIndex)}
         >
-          <Text style={s.label}>{w.channels[channel]}</Text>
-          <Text style={[s.note, { color: colors.green }]}>{copy.reset}</Text>
+          <Picture
+            src={articleCoverSource(item)}
+            ratio={1.64}
+            radius={radii.media}
+            focusY={item.pic === 7 ? 72 : 50}
+            kind="article"
+          />
+          <View style={[s.spread, { flexWrap: 'wrap' }]}>
+            <Text style={s.eyebrow}>
+              {item.sourceName ?? item.channel}　/　{copy.number(i + 1)}
+            </Text>
+            <Text style={s.caption}>
+              {item.date}
+              {seen ? ' · ' + w.read : ''}
+            </Text>
+          </View>
+          <Text
+            style={[
+              s.feature,
+              { fontSize: 25, lineHeight: 34 },
+              seen && { color: colors.muted },
+            ]}
+          >
+            {item.title}
+          </Text>
         </Tap>
-      )}
-      {isMyNotes && !items.length ? (
-        <Empty
-          icon={Edit}
-          title={copy.noteEmpty}
-          body={copy.noteEmptyBody}
-          action={
-            <Button
-              icon={Plus}
+      )
+    }
+
+    return (
+      <View style={[s.row, s.rule, { paddingBottom: 12 }]}>
+        <Tap
+          label={label}
+          onPress={() => open(item.id, tabIndex)}
+          style={{
+            flex: 1,
+            flexDirection: stacked ? 'column' : 'row',
+            gap: 14,
+            alignItems: stacked ? 'stretch' : 'center',
+          }}
+        >
+          <View style={{ width: stacked ? '100%' : 99 }}>
+            <Picture
+              src={articleCoverSource(item)}
+              ratio={stacked ? 2 : 1.18}
+              radius={radii.thumb}
+              kind="article"
+            />
+          </View>
+          <View style={{ flex: stacked ? undefined : 1, gap: 6 }}>
+            <Text
+              style={[
+                s.label,
+                { fontSize: 17, lineHeight: 24 },
+                seen && { color: colors.muted },
+              ]}
+            >
+              {item.title}
+            </Text>
+            <Text style={s.caption}>
+              {item.sourceName ?? item.channel} · {item.date.slice(5)}
+              {seen ? ' · ' + w.read : ''}
+            </Text>
+          </View>
+        </Tap>
+        <Like kind="articles" id={item.id} />
+      </View>
+    )
+  }
+
+  const baseArticles = showSkeleton ? [] : liveArticles
+  const activeChannel = channel ? w.channels[channel] : undefined
+
+  const pages = copy.sections.map((_, tabIndex) => {
+    const tabIsMyNotes = tabIndex === 3
+    const tabSkeleton = !tabIsMyNotes && showSkeleton
+    const tabItems: ReadingEntry[] = tabIsMyNotes
+      ? localNotes
+      : readingList(baseArticles, tabIndex, activeChannel)
+
+    return (
+      <FeedList<ReadingEntry>
+        key={tabIndex}
+        items={tabItems}
+        keyOf={(item) => item.id}
+        gap={12}
+        scrollToTop={section === tabIndex}
+        render={(item, i) => renderReadingEntry(item, i, tabIndex)}
+        refresh={
+          tabIsMyNotes
+            ? undefined
+            : () => {
+                void refreshLiveContent(true)
+              }
+        }
+        loading={!tabIsMyNotes && refreshing && !tabSkeleton}
+        footer={
+          !tabIsMyNotes && !tabSkeleton ? (
+            <Text style={[s.caption, { textAlign: 'center' }]}>
+              {sourceState === 'live' ? w.liveFooter : w.sample}
+            </Text>
+          ) : null
+        }
+      >
+        {tabSkeleton ? <NewsSkeleton /> : null}
+        {tabIsMyNotes && tabItems.length > 0 ? (
+          <Button
+            soft
+            icon={Plus}
+            label={copy.writeNote}
+            onPress={() => router.push('/news/compose')}
+          />
+        ) : null}
+        {!tabIsMyNotes && !tabSkeleton && channel > 0 && (
+          <Tap
+            label={copy.reset}
+            onPress={() => router.setParams({ section: '0' })}
+            style={[s.spread, { minHeight: 48 }]}
+          >
+            <Text style={s.label}>{w.channels[channel]}</Text>
+            <Text style={[s.note, { color: colors.green }]}>{copy.reset}</Text>
+          </Tap>
+        )}
+        {tabIsMyNotes && !tabItems.length ? (
+          <Empty
+            icon={Edit}
+            title={copy.noteEmpty}
+            body={copy.noteEmptyBody}
+            action={
+              <Button
+                icon={Plus}
+                label={copy.writeNote}
+                onPress={() => router.push('/news/compose')}
+              />
+            }
+          />
+        ) : null}
+        {!tabIsMyNotes && !tabSkeleton && !tabItems.length && (
+          <Empty icon={Journal} title={copy.empty} />
+        )}
+      </FeedList>
+    )
+  })
+
+  return (
+    <SafeScreen>
+      <HomeBar
+        title={copy.reading}
+        action={
+          <View style={s.row}>
+            <Icon
+              icon={Edit}
+              surface
               label={copy.writeNote}
               onPress={() => router.push('/news/compose')}
             />
-          }
+            {!isMyNotes ? (
+              <Icon
+                icon={ChannelList}
+                surface
+                label={
+                  channel ? copy.choose(w.channels[channel]) : w.channel
+                }
+                onPress={() =>
+                  router.push({
+                    pathname: '/news/channels',
+                    params: { current: String(channel) },
+                  })
+                }
+              />
+            ) : null}
+          </View>
+        }
+      >
+        <Segments
+          items={copy.sections}
+          active={section}
+          progress={pager.progress}
+          select={pager.goTo}
         />
-      ) : null}
-      {!isMyNotes && !noFeed(mode) && !items.length && (
-        <Empty icon={Journal} title={copy.empty} />
-      )}
-    </Feed>
+      </HomeBar>
+      <TabPager controller={pager} pages={pages} />
+    </SafeScreen>
   )
 }
 

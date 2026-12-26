@@ -1,51 +1,63 @@
 /** W1–W2 · 画报下的壁纸库、搜索和独立分类。画报与壁纸库的选择互不覆盖。 */
 import { useState, useRef, useMemo, useLayoutEffect, type ReactNode } from 'react'
 import { FlatList, View, Text, TextInput, StyleSheet, type TextInputInstance } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Search, ChevronLeft, Close, Landscape } from '@/ui/icons'
-import { art, photos, useCatalog } from '@/data/catalog'
-import { noFeed } from '@/data/scenarios'
+import {
+  photoSource,
+  refreshLiveContent,
+  shouldShowSkeleton,
+  useLivePhotos,
+  useLiveStatus,
+} from '@/data/live'
+import type { CatalogPhoto } from '@/data/liveSources'
 import { filtered, term } from '@/data/rules'
 import { useLibrary, updateHistory } from '@/data/library'
-import { Head, Icon, Tap, Picture, Segments, Button, Empty, useTheme } from '@/ui'
-import { useScrollAnchor, type ScrollAnchor, type SwipeConfig } from '@/ui/Feed'
+import {
+  Button,
+  Empty,
+  Head,
+  Icon,
+  pageGutter,
+  Picture,
+  radii,
+  SafeScreen,
+  Segments,
+  Tap,
+  useTheme,
+} from '@/ui'
 import { grid } from '@/ui/adaptive'
 import { useFloatingClearance } from '@/ui/Glass'
 import { usePane } from '@/ui/Window'
-import { SegmentSwipe } from '@/ui/SegmentSwipe'
+import { GallerySkeleton } from '@/ui/Skeleton'
+import { TabPager, useTabPager } from '@/ui/TabPager'
 import { SpringPressable } from '@/ui/Motion'
 import { toast } from '@/ui/Overlay'
 import { w } from '@/ui/words'
-import { ScenarioNotice, useScenario } from '../Scenarios'
 import { back, clearHistory, Gone } from '../library/shared'
 import { usePhotoOrigin } from '../photoOrigin'
 import { galleryCopy } from './copy'
 import { galleryRows } from './layout'
 
-type Photo = (typeof photos)[number]
+type Photo = CatalogPhoto
 const gap = 9
 // 以作品 ID 描述策展顺序，避免调整图片资源数组后混淆主题和作品。
 const featured = ['tram', 'dune', 'foam', 'pine', 'magnolia', 'arch', 'lake', 'jelly',
   'glass', 'silver', 'record', 'salt', 'beacon', 'fern', 'vase']
 const order = new Map(featured.map((id, index) => [id, index]))
 
-/** 用作品所在行计算恢复位置，支持从胶片条直接跳到未挂载的图。 */
-function Gallery({
-  navigation, swipe, items, children, anchor, refresh, loading,
+/** 单页壁纸网格列表（供 TabPager 内每个主题页独立挂载，各自保留滚动位置与返回锚点）。 */
+function GalleryList({
+  items, children, refresh, loading,
 }: {
-  navigation?: ReactNode
-  swipe?: SwipeConfig
   items: Photo[]
   children: ReactNode
-  anchor?: ScrollAnchor
   refresh?: () => void
   loading?: boolean
 }) {
-  const { colors } = useTheme()
-  const { usable: width, fontScale, frame } = usePane()
+  const { usable: width, fontScale } = usePane()
   const bottom = useFloatingClearance()
-  const side = width < 360 ? 16 : 21
+  const side = pageGutter(width)
   const columns = grid(width, fontScale)
   const inner = Math.min(width, 780) - side * 2
   const banner = Math.min(320, Math.round(inner * 0.66))
@@ -66,30 +78,26 @@ function Gallery({
     ref.current?.scrollToOffset({ offset: Math.max(0, (start + end - visible) / 2), animated: false })
   })
 
-  const section = anchor?.key
-  const getOffset = anchor?.get
-  const previous = useRef({ columns, height, banner, section })
+  const previous = useRef({ columns, height, banner })
   useLayoutEffect(() => {
     const old = previous.current
-    previous.current = { columns, height, banner, section }
-    if (section !== old.section && section !== undefined && getOffset) {
-      offset.current = getOffset(section)
-    } else {
-      // 换列时把首行作品映射到新列数下的行，避免旋转后跳到列表起点。
-      const relative = offset.current - header.current - old.banner - gap
-      if (relative < 0) return
-      const ratio = relative / (old.height + gap)
-      const next = Math.floor(Math.floor(ratio) * old.columns / columns)
-      offset.current = header.current + banner + gap + (next + ratio % 1) * (height + gap)
-    }
+    previous.current = { columns, height, banner }
+    if (old.columns === columns && old.height === height && old.banner === banner) return
+    // 换列时把首行作品映射到新列数下的行，避免旋转后跳到列表起点。
+    const relative = offset.current - header.current - old.banner - gap
+    if (relative < 0) return
+    const ratio = relative / (old.height + gap)
+    const next = Math.floor(Math.floor(ratio) * old.columns / columns)
+    offset.current = header.current + banner + gap + (next + ratio % 1) * (height + gap)
     ref.current?.scrollToOffset({ offset: offset.current, animated: false })
-  }, [section, getOffset, columns, height, banner])
+  }, [columns, height, banner])
 
-  const listNode = (
+  return (
     <FlatList
       ref={ref}
       data={rows}
       keyExtractor={row => row[0].id}
+      nestedScrollEnabled
       initialNumToRender={4}
       maxToRenderPerBatch={4}
       windowSize={5}
@@ -102,7 +110,6 @@ function Gallery({
       scrollEventThrottle={64}
       onScroll={e => {
         offset.current = Math.max(0, e.nativeEvent.contentOffset.y)
-        if (anchor) anchor.set(anchor.key, offset.current)
       }}
       contentContainerStyle={{ paddingHorizontal: side, paddingBottom: bottom, maxWidth: 780, width: '100%', alignSelf: 'center' }}
       ListHeaderComponent={<View onLayout={e => { header.current = e.nativeEvent.layout.height }} style={{ gap: 14 }}>{children}</View>}
@@ -118,9 +125,9 @@ function Gallery({
             >
               <View collapsable={false} ref={origin.bind(item.id)}>
                 <Picture
-                  src={art[item.pic]}
+                  src={photoSource(item)}
                   ratio={(inner - gap * (row.length - 1)) / row.length / (index === 0 ? banner : height)}
-                  radius={10}
+                  radius={radii.media}
                   focusY={index === 0 ? 63 : 50}
                   priority={index === 0 ? 'high' : 'normal'}
                 />
@@ -131,48 +138,98 @@ function Gallery({
       )}
     />
   )
+}
 
+/** 单页容器包装（供分类页与搜索页使用）。 */
+function Gallery({
+  items, children, refresh, loading,
+}: {
+  items: Photo[]
+  children: ReactNode
+  refresh?: () => void
+  loading?: boolean
+}) {
   return (
-    <SafeAreaView edges={['top', 'left', 'right']} style={[frame, { flex: 1, backgroundColor: colors.paper }]}>
-      {navigation}
-      {swipe ? (
-        <SegmentSwipe index={swipe.index} count={swipe.count} onChange={swipe.onChange}>
-          {listNode}
-        </SegmentSwipe>
-      ) : (
-        listNode
-      )}
-    </SafeAreaView>
+    <SafeScreen>
+      <GalleryList items={items} refresh={refresh} loading={loading}>
+        {children}
+      </GalleryList>
+    </SafeScreen>
   )
 }
 
-/** 主分段直接切换主题。最新排序与精选排序分别记住各自滚动位置。 */
+/** 主分段原生水平分页：全部 / 自然 / 城市 / 静物各自独立挂载，手势 1:1 跟手滑入且顶部指示条实时联动。 */
 export function Wallpapers() {
   const { colors, styles: s } = useTheme()
+  const { usable: width } = usePane()
   const [index, set] = useState(0)
   const [latest, setLatest] = useState(false)
-  const mode = useScenario()
-  const anchor = useScrollAnchor(index + (latest ? galleryCopy.sections.length : 0))
-  const query = useCatalog('photos')
-  const hidden = noFeed(mode)
-  const items = useMemo(() => {
-    if (hidden) return []
-    const source = filtered(query.data ?? [], '', '', latest)
-    const section = galleryCopy.sections[index]
-    const subset = source.filter(item =>
-      index === 0 || item.tags.includes(section) ||
-      (section === galleryCopy.nature && item.tags.includes(galleryCopy.coast)))
-    if (!latest && index === 0) subset.sort((a, b) =>
-      (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
-    return subset
-  }, [query.data, hidden, index, latest])
+  const pager = useTabPager(galleryCopy.sections.length, index, set)
+  const livePhotos = useLivePhotos()
+  const { refreshing, sourceState, livePhotosCount } = useLiveStatus()
+  const showSkeleton = shouldShowSkeleton({
+    sourceState,
+    refreshing,
+    hasDomainLiveItems: livePhotosCount > 0,
+  })
+  const gutter = pageGutter(width)
+
+  const pages = useMemo(() => {
+    const pool = showSkeleton ? [] : livePhotos
+    const source = filtered(pool, '', '', latest)
+    return galleryCopy.sections.map((section, tabIndex) => {
+      const subset = source.filter(item =>
+        tabIndex === 0 || item.tags.includes(section) ||
+        (section === galleryCopy.nature && item.tags.includes(galleryCopy.coast)))
+      if (!latest && tabIndex === 0) subset.sort((a, b) => {
+        const aLive = 'isLive' in a && a.isLive ? 0 : 1
+        const bLive = 'isLive' in b && b.isLive ? 0 : 1
+        if (aLive !== bLive) return aLive - bLive
+        return (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity)
+      })
+      return (
+        <GalleryList
+          key={section}
+          items={subset}
+          refresh={() => { void refreshLiveContent(true) }}
+          loading={refreshing && !showSkeleton}
+        >
+          {showSkeleton ? <GallerySkeleton /> : null}
+          {!showSkeleton && (
+            <View style={s.spread}>
+              <Text style={s.caption}>{subset.length} {w.photosCountUnit}</Text>
+              <Tap label={latest ? galleryCopy.editorFirst : galleryCopy.recentFirst}
+                style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => setLatest(!latest)}>
+                <Text style={[s.note, { color: colors.green }]}>{latest ? galleryCopy.featured : galleryCopy.latest}</Text>
+              </Tap>
+            </View>
+          )}
+          {!subset.length && !showSkeleton && <Empty icon={Landscape} title={w.empty} />}
+        </GalleryList>
+      )
+    })
+  }, [livePhotos, showSkeleton, latest, refreshing, s.spread, s.caption, s.note, colors.green])
 
   return (
-    <Gallery
-      swipe={{ index, count: galleryCopy.sections.length, onChange: set }}
-      navigation={
-        <View style={{ paddingHorizontal: 16, gap: 4 }}>
-          <View style={[s.spread, { minHeight: 56 }]}>
+    <SafeScreen>
+      <View
+        style={{
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderColor: colors.line,
+          backgroundColor: colors.paper,
+        }}
+      >
+        <View
+          style={{
+            alignSelf: 'center',
+            width: '100%',
+            maxWidth: 780,
+            paddingHorizontal: gutter,
+            paddingTop: 4,
+            gap: 2,
+          }}
+        >
+          <View style={[s.spread, { minHeight: 52, marginHorizontal: -8 }]}>
             <View style={{ flex: 1 }}>
               <Icon icon={ChevronLeft} surface label={w.back} onPress={back} />
             </View>
@@ -183,26 +240,18 @@ export function Wallpapers() {
               <Icon icon={Search} surface label={w.search} onPress={() => router.push('/search')} />
             </View>
           </View>
-          <Segments items={galleryCopy.sections} active={index} select={set} />
+          <View style={{ marginHorizontal: -12 }}>
+            <Segments
+              items={galleryCopy.sections}
+              active={index}
+              progress={pager.progress}
+              select={pager.goTo}
+            />
+          </View>
         </View>
-      }
-      items={items}
-      anchor={anchor}
-      refresh={query.refetch}
-      loading={query.isFetching}
-    >
-      <ScenarioNotice />
-      {!hidden && (
-        <View style={s.spread}>
-          <Text style={s.caption}>{items.length} {w.photosCountUnit}</Text>
-          <Tap label={latest ? galleryCopy.editorFirst : galleryCopy.recentFirst}
-            style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => setLatest(!latest)}>
-            <Text style={[s.note, { color: colors.green }]}>{latest ? galleryCopy.featured : galleryCopy.latest}</Text>
-          </Tap>
-        </View>
-      )}
-      {!items.length && !hidden && <Empty icon={Landscape} title={w.empty} />}
-    </Gallery>
+      </View>
+      <TabPager controller={pager} pages={pages} />
+    </SafeScreen>
   )
 }
 
@@ -210,8 +259,9 @@ export function Wallpapers() {
 export function Category() {
   const { styles: s } = useTheme()
   const { id } = useLocalSearchParams<{ id: string }>()
+  const livePhotos = useLivePhotos()
   if (!galleryCopy.categories.includes(id)) return <Gone />
-  const items = filtered(photos, id, '', false)
+  const items = filtered(livePhotos, id, '', false)
   return (
     <Gallery items={items}>
       <Head title={id} back={back} />
@@ -229,6 +279,7 @@ export function SearchPage() {
   const [q, query] = useState('')
   const [focused, setFocused] = useState(false)
   const { history } = useLibrary()
+  const livePhotos = useLivePhotos()
   const box = useRef<TextInputInstance>(null)
 
   function submit(raw: string) {
@@ -242,7 +293,7 @@ export function SearchPage() {
     }
   }
 
-  const items = filtered(photos, '', q, false)
+  const items = filtered(livePhotos, '', q, false)
   return (
     <Gallery items={q ? items : []}>
       <Head title={w.search} back={back} />
@@ -253,11 +304,11 @@ export function SearchPage() {
             {
               flex: 1,
               minWidth: 200,
-              minHeight: 52,
+              minHeight: 50,
               backgroundColor: c.white,
-              borderRadius: 14,
+              borderRadius: radii.control,
               borderCurve: 'continuous',
-              borderWidth: 1.5,
+              borderWidth: focused ? 1.5 : 1,
               borderColor: focused ? c.green : c.line,
               paddingLeft: 14,
               paddingRight: 4,
@@ -328,7 +379,7 @@ export function SearchPage() {
                   minHeight: 44,
                   paddingHorizontal: 16,
                   paddingVertical: 10,
-                  borderRadius: 12,
+                  borderRadius: radii.chip,
                   borderCurve: 'continuous',
                   backgroundColor: c.white,
                   borderWidth: StyleSheet.hairlineWidth,
@@ -347,16 +398,30 @@ export function SearchPage() {
       {!q && (
         <View style={{ gap: 10 }}>
           <Text style={s.section}>{w.category}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
             {galleryCopy.categories.map(id => (
-              <Tap key={id} label={id}
-                style={{ paddingHorizontal: 16, minHeight: 44, justifyContent: 'center', borderRadius: 24, backgroundColor: c.white }}
+              <SpringPressable
+                key={id}
+                label={id}
+                haptic
+                scaleTo={0.96}
+                style={{
+                  paddingHorizontal: 16,
+                  minHeight: 44,
+                  justifyContent: 'center',
+                  borderRadius: radii.chip,
+                  borderCurve: 'continuous',
+                  backgroundColor: c.white,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: c.line,
+                }}
                 onPress={() => {
                   box.current?.blur()
                   router.push({ pathname: '/category/[id]', params: { id } })
-                }}>
-                <Text style={s.body}>{id}</Text>
-              </Tap>
+                }}
+              >
+                <Text style={[s.body, { fontSize: 15 }]}>{id}</Text>
+              </SpringPressable>
             ))}
           </View>
         </View>

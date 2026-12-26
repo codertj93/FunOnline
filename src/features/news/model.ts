@@ -13,8 +13,15 @@ export function sectionNumber(input: unknown, count: number): number {
   return n < count && String(n) === input ? n : 0
 }
 
-/** 合并编辑推荐和其余本地文章，保留频道内原序，不修改共享查询缓存。 */
-export function readingList<T extends { id: string; channel: string }>(
+/** 合并实时活文章、编辑推荐和其余本地文章，保留频道内原序，不修改共享查询缓存。 */
+export function readingList<
+  T extends {
+    id: string
+    channel: string
+    kindHint?: 'photography' | 'essay' | 'featured'
+    isLive?: boolean
+  },
+>(
   rows: readonly T[], section: number, channel?: string, withdrawnId?: string,
 ): T[] {
   const priority = priorities[section] ?? priorities[0]
@@ -22,9 +29,20 @@ export function readingList<T extends { id: string; channel: string }>(
   for (const row of rows) {
     if (row.id === withdrawnId) continue
     if (channel && row.channel !== channel) continue
-    if (section === 1 && !photography.includes(row.id)) continue
-    if (section === 2 && photography.includes(row.id)) continue
+    const isPhotoLike =
+      photography.includes(row.id) || row.kindHint === 'photography'
+    const isEssayLike =
+      row.kindHint === 'essay' || (!row.kindHint && !photography.includes(row.id))
+    if (section === 1 && !isPhotoLike) continue
+    if (section === 2 && !isEssayLike) continue
     pool.set(row.id, row)
+  }
+  const liveFirst: T[] = []
+  for (const [id, row] of pool) {
+    if (row.isLive) {
+      liveFirst.push(row)
+      pool.delete(id)
+    }
   }
   const ordered: T[] = []
   for (const id of priority) {
@@ -32,7 +50,7 @@ export function readingList<T extends { id: string; channel: string }>(
     if (row) ordered.push(row)
     pool.delete(id)
   }
-  return ordered.concat(Array.from(pool.values()))
+  return liveFirst.concat(ordered, Array.from(pool.values()))
 }
 
 /** 三种阅读纸张均随本机偏好恢复，不改变系统全局主题。 */

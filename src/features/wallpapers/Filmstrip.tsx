@@ -1,13 +1,14 @@
 /** W3 · 胶片栏只展示列表内的缩略图，不跨越分类、搜索或收藏的预览边界。 */
 import { memo, useLayoutEffect, useRef } from 'react'
 import { FlatList, Pressable, StyleSheet } from 'react-native'
-import { Image } from 'expo-image'
 import { useReducedMotion } from 'react-native-reanimated'
-import { art, type photos } from '@/data/catalog'
+import { photoSource } from '@/data/live'
+import type { CatalogPhoto } from '@/data/liveSources'
 import { c } from '@/ui'
+import { RemoteImage } from '@/ui/RemoteImage'
 import { galleryCopy } from './copy'
 
-type Photo = (typeof photos)[number]
+type Photo = CatalogPhoto
 const step = 49
 const layout = (_: ArrayLike<Photo> | null | undefined, index: number) => ({
   length: step, offset: step * index, index,
@@ -53,13 +54,16 @@ export const Filmstrip = memo(function Filmstrip({ items, active, disabled, onCh
           onPress={() => onChange(index)}
           style={[styles.frame, active === index && styles.selected]}
         >
-          <Image
-            accessible={false}
-            source={art[item.pic]}
+          <RemoteImage
+            src={photoSource(item)}
+            kind="photo"
+            dark
+            compact
+            showSkeleton={false}
             recyclingKey={item.id}
-            contentFit="cover"
-            cachePolicy="memory"
-            style={[styles.tile, active !== index && styles.muted]}
+            transition={0}
+            style={[styles.tile, { backgroundColor: '#1E242D' }]}
+            imageStyle={active !== index ? styles.muted : undefined}
           />
         </Pressable>
       )}

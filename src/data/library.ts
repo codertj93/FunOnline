@@ -12,7 +12,7 @@ import {
   type SQLiteDatabase,
 } from 'expo-sqlite'
 import { useSyncExternalStore } from 'react'
-import { nextHistory, term } from './rules'
+import { nextHistory, term, validId } from './rules'
 import { ddl, fresh, upgrade } from './schema'
 export type Kind = 'photos' | 'articles' | 'tracks'
 export type Entry = { kind: Kind; id: string; addedAt?: number }
@@ -27,8 +27,6 @@ const listeners = new Set<() => void>()
 function notify() {
   listeners.forEach((fn) => fn())
 }
-const validId = (v: unknown): v is string =>
-  typeof v === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(v)
 function versionOf(d: SQLiteDatabase) {
   return d.getFirstSync<{ user_version: number }>('PRAGMA user_version')
     ?.user_version
@@ -123,6 +121,7 @@ type SessionRow = {
   mode: number
 }
 export type PreferenceKey =
+  | 'recentHistory'
   | 'session'
   | 'read'
   | 'readerPrefs'
@@ -130,6 +129,9 @@ export type PreferenceKey =
   | 'localTracks'
   | 'localNotes'
   | 'noteDraft'
+  | 'liveCache'
+  | 'remoteSnapshots'
+  | 'contentPrefs'
 
 export function value(key: PreferenceKey) {
   if (key === 'session') {

@@ -108,6 +108,8 @@ test('T12 · 打包新 APK 后自动清理旧包，dist/apk/ 最多仅保留最�
   mkdirSync(join(root, 'android/app/build/outputs/apk/release'), { recursive: true })
   mkdirSync(join(root, 'scripts/dev'), { recursive: true })
   mkdirSync(join(root, 'dist/apk'), { recursive: true })
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0)
+  writeFileSync(join(root, 'scripts/verify_distribution.py'), read('scripts/verify_distribution.py'))
   writeFileSync(join(root, script), read(script))
   writeFileSync(join(root, 'android/app/build.gradle'), "applicationId 'app.funonline.preview'")
   writeFileSync(join(root, 'android/app/src/main/AndroidManifest.xml'), 'android:scheme="funonline-preview"')
@@ -131,4 +133,9 @@ test('T12 · 打包新 APK 后自动清理旧包，dist/apk/ 最多仅保留最�
   const kept = readdirSync(join(root, 'dist/apk')).filter((name) => name.endsWith('.apk'))
   assert.equal(kept.length, 1)
   assert.equal(read(join(root, 'dist/apk', kept[0])), 'new-apk-bytes')
+})
+
+test('T12 · 源码、APK、蒲公英回执及重复上传保护', () => {
+  const run = spawnSync('python3', ['tests/test_distribution.py'], { encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
 })

@@ -8,6 +8,7 @@ const engines = []
 let audioLoads = 0
 let rejectSource
 let onState
+let historySnapshot
 let snapshot,
   grants = 0,
   permit = false,
@@ -91,25 +92,16 @@ const adapters = {
   '@/data/catalog': { tracks },
   '@/data/localTracks': {
     allTracks: () => tracks,
+    retainQueue: () => {},
     findTrack: (id) => tracks.find((t) => t.id === id),
     isLocalTrack: (t) => Boolean(t?.localUri),
     updateLocalTrackDuration: () => {},
   },
   '@/data/library': {
-    value: () => snapshot,
-    persist: (_, v) => {
-      snapshot = v
-    },
-  },
-  zustand: {
-    create: (init) => {
-      let s = init()
-      return {
-        getState: () => s,
-        setState: (x) => {
-          s = { ...s, ...x }
-        },
-      }
+    value: key => key === 'session' ? snapshot : historySnapshot,
+    persist: (key, v) => {
+      if (key === 'session') snapshot = v
+      else historySnapshot = v
     },
   },
 }
@@ -123,11 +115,9 @@ registerHooks({
         shortCircuit: true,
         url: new URL('../src/data/scenarios.ts', import.meta.url).href,
       }
-    if (name === '@/data/rules')
-      return {
-        shortCircuit: true,
-        url: new URL('../src/data/rules.ts', import.meta.url).href,
-      }
+    if (['@/data/visits', '@/data/rss', '@/data/rules'].includes(name)) {
+      return { shortCircuit: true, url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href }
+    }
     if (name === 'expo-audio') audioLoads++
     if (Object.hasOwn(adapters, name)) {
       const code =
@@ -144,6 +134,7 @@ registerHooks({
     return next(name, context)
   },
 })
+const { useRecents, clearRecentHistory } = await import('../src/data/visits.ts')
 const { save } = await import('../src/platform/save.ts')
 const { play, useSession, step, mountPlayer, seek } = await import(
   '../src/platform/player.ts'
@@ -351,10 +342,10 @@ test('T07 · 队列从当前项排起，优先播放不抢播并可撤销，跨�
     await tick()
     const engine = engines.at(-1)
     engine.emit({ isLoaded: true, playing: true, currentTime: 13, duration: 36 })
-    assert.equal(m.useSession.getState().recent[0], 'c')
-    m.clearRecentSongs()
+    assert.equal(useRecents.getState().songs[0].id, 'c')
+    clearRecentHistory()
     engine.emit({ isLoaded: true, playing: true, currentTime: 13, duration: 36 })
-    assert.deepEqual(m.useSession.getState().recent, [])
+    assert.deepEqual(useRecents.getState().songs, [])
     m.chooseMode(1)
     assert.equal(m.prioritize('b'), undefined)
     m.chooseMode(0)
@@ -368,8 +359,8 @@ test('T07 · 队列从当前项排起，优先播放不抢播并可撤销，跨�
     m.step(1)
     assert.equal(m.current(m.useSession.getState()).id, 'b')
     assert.equal(stale(), false)
-    m.clearRecentSongs()
-    assert.deepEqual(m.useSession.getState().recent, [])
+    clearRecentHistory()
+    assert.deepEqual(useRecents.getState().songs, [])
   } finally {
     unmount()
   }
@@ -496,5 +487,38 @@ test('T07 · 本地打包音频优先解析为磁盘 file:// URI，Android 原�
     tracks[0].file = savedFile
     embedded = undefined
     Object.assign(platform, previous)
+  }
+})
+
+test('M2 P1 · 预备、缓冲与过期回调不记收听，清空后只在明确重播时重新计入', async () => {
+  const m = await import('../src/platform/player.ts?history')
+  const unmount = m.mountPlayer()
+  try {
+    clearRecentHistory()
+    m.dismiss()
+    m.prepare(['a','b'], 0)
+    assert.equal(useRecents.getState().songs.length, 0)
+    m.toggle()
+    await tick()
+    const old = engines.at(-1)
+    m.step(1)
+    await tick()
+    const active = engines.at(-1)
+    const playing = { isLoaded: true, playing: true, currentTime: 3, duration: 90 }
+    old.emit(playing)
+    active.emit({ ...playing, isBuffering: true })
+    assert.deepEqual(useRecents.getState().songs, [])
+    active.emit(playing)
+    assert.deepEqual(useRecents.getState().songs, [{ id: 'b' }])
+    clearRecentHistory()
+    active.emit({ ...playing, playing: false, isBuffering: true })
+    active.emit(playing)
+    assert.deepEqual(useRecents.getState().songs, [])
+    m.toggle()
+    m.toggle()
+    active.emit(playing)
+    assert.deepEqual(useRecents.getState().songs, [{ id: 'b' }])
+  } finally {
+    unmount()
   }
 })

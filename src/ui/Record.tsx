@@ -6,7 +6,7 @@
  */
 import { View } from 'react-native'
 import { SvgXml } from 'react-native-svg'
-import { Picture, type MediaSource } from './index'
+import { Picture, radii, type MediaSource } from './index'
 
 // Original, scalable sleeve artwork. Coordinates are in the 240-unit print square.
 const skyline = [
@@ -119,7 +119,7 @@ export function Sleeve({ id, src }: { id: string; src: MediaSource }) {
       style={{
         width: '100%',
         aspectRatio: 1,
-        borderRadius: 10,
+        borderRadius: radii.thumb,
         borderCurve: 'continuous',
         overflow: 'hidden',
       }}
@@ -127,7 +127,7 @@ export function Sleeve({ id, src }: { id: string; src: MediaSource }) {
       <SvgXml xml={xml} width="100%" height="100%" />
     </View>
   ) : (
-    <Picture src={src} radius={10} />
+    <Picture src={src} radius={radii.thumb} kind="music" />
   )
 }
 export function Record({ id, src }: { id: string; src: MediaSource }) {

@@ -41,16 +41,23 @@ import {
   ZoomIn,
   ZoomOut,
 } from '@/ui/icons'
-import { art, photos } from '@/data/catalog'
+import {
+  photoDownloadSource,
+  photoSource,
+  useLivePhotos,
+} from '@/data/live'
+import type { CatalogPhoto } from '@/data/liveSources'
 import { save } from '@/platform/save'
-import { Tap, Icon, c, s } from '@/ui'
+import { Tap, Icon, c, radii, s } from '@/ui'
 import { LiquidSurface } from '@/ui/Glass'
+import { EditorialLoader } from '@/ui/Motion'
+import { RemoteImage } from '@/ui/RemoteImage'
 import { tapLight } from '@/ui/haptics'
 import { dialog, toast } from '@/ui/Overlay'
 import { w } from '@/ui/words'
 import { Gone, Like, back } from '../library/shared'
 
-type PhotoItem = (typeof photos)[number]
+type PhotoItem = CatalogPhoto
 
 /** 邻图之间的黑色画廊间距（对标系统相册分页缝隙） */
 const PAGE_GAP = 16
@@ -88,6 +95,7 @@ const PreviewSlide = memo(function PreviewSlide({
   isActive: boolean
   zoomStyle: AnimatedStyle<ViewStyle>
 }) {
+  const src = photoSource(photo)
   return (
     <View
       style={{
@@ -102,9 +110,10 @@ const PreviewSlide = memo(function PreviewSlide({
       <Animated.View
         style={[StyleSheet.absoluteFill, isActive ? zoomStyle : undefined]}
       >
-        <Image
-          source={art[photo.pic]}
-          cachePolicy="memory-disk"
+        <RemoteImage
+          src={src}
+          kind="photo"
+          dark
           priority={isActive ? 'high' : 'normal'}
           transition={0}
           accessible={isActive}
@@ -120,7 +129,8 @@ const PreviewSlide = memo(function PreviewSlide({
 /** 路由目标变化时重建手势状态，避免沿用上次的页码、缩放和来源坐标。 */
 export default function Preview() {
   const { id, ids, token } = useLocalSearchParams()
-  const list = useMemo(() => previewItems(photos, id, ids), [id, ids])
+  const allPhotos = useLivePhotos(true)
+  const list = useMemo(() => previewItems(allPhotos, id, ids), [allPhotos, id, ids])
   if (typeof id !== 'string' || !list.length) return <Gone />
   return <GalleryViewer key={JSON.stringify([token, id, list.map(photo => photo.id)])} token={token} id={id} list={list} />
 }
@@ -142,12 +152,16 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
   const item = list[index]
   useLayoutEffect(() => {
     notePhotoPage(token, item.id)
-    recordVisit('photo', item.id)
-  }, [item.id, token])
+    recordVisit('photo', item.id, item)
+  }, [item, token])
   const ratio = useMemo(() => {
-    const asset = NativeImage.resolveAssetSource(art[item.pic])
-    return asset?.height && asset.width ? asset.width / asset.height : 1
-  }, [item.pic])
+    const src = photoSource(item)
+    if (typeof src === 'number') {
+      const asset = NativeImage.resolveAssetSource(src)
+      return asset?.height && asset.width ? asset.width / asset.height : 1
+    }
+    return item.id.startsWith('live_bing_') ? 16 / 9 : 3 / 4
+  }, [item])
   const imageWidth = useSharedValue(width)
   const imageHeight = useSharedValue(height)
   useLayoutEffect(() => {
@@ -621,7 +635,7 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
     busySV.set(true)
     saving.current = true
     setBusy(true)
-    const result = await save(art[item.pic], item.save).finally(() => {
+    const result = await save(photoDownloadSource(item), item.save).finally(() => {
       // 禁止保存的作品会同步返回；不能依赖 React 中间态渲染释放手势锁。
       busySV.set(false)
       saving.current = false
@@ -654,7 +668,10 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
       <StatusBar style="light" hidden={!shown} />
       {split ? (
         <Image
-          source={art[item.pic]}
+          source={(() => {
+            const src = photoSource(item)
+            return typeof src === 'number' ? src : src.uri
+          })()}
           cachePolicy="memory-disk"
           transition={0}
           accessible={false}
@@ -721,14 +738,41 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
               >
                 <View style={[s.row, { flex: 1, gap: 0 }]}>
                   <Icon icon={Close} surface dark label={w.back} color={c.white} disabled={busy} onPress={dismiss} />
-                  <Icon
-                    icon={Download}
-                    surface dark
-                    label={busy ? w.saving : item.save ? w.save : w.restricted}
-                    color={item.save ? c.white : '#bbb'}
-                    disabled={busy}
-                    onPress={() => void store()}
-                  />
+                  {busy ? (
+                    <View
+                      accessibilityRole="progressbar"
+                      accessibilityLabel={w.saving}
+                      style={{
+                        width: 48,
+                        height: 48,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <LiquidSurface
+                        dark
+                        glassStyle="regular"
+                        style={{
+                          width: 40,
+                          height: 40,
+                          borderRadius: 20,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <EditorialLoader size={18} color={c.lime} />
+                      </LiquidSurface>
+                    </View>
+                  ) : (
+                    <Icon
+                      icon={Download}
+                      surface
+                      dark
+                      label={item.save ? w.save : w.restricted}
+                      color={item.save ? c.white : '#bbb'}
+                      onPress={() => void store()}
+                    />
+                  )}
                 </View>
                 <LiquidSurface dark glassStyle="regular" style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 }}>
                   <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={[s.note, { color: c.white, fontWeight: '600', fontVariant: ['tabular-nums'] }]}>
@@ -769,6 +813,17 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
                   </Tap>
                   <Icon icon={ChevronRight} color={c.white} surface dark disabled={busy || index === list.length - 1} label={w.nextPhoto} onPress={() => change(index + 1)} />
                 </View>
+                {item.credit || item.sourceName ? (
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      s.caption,
+                      { color: 'rgba(255,255,255,0.74)', textAlign: 'center', fontSize: 12 },
+                    ]}
+                  >
+                    {[item.sourceName, item.credit].filter(Boolean).join(' · ')}
+                  </Text>
+                ) : null}
                 {list.length > 1 && height > 265 && (
                   <Filmstrip items={list} active={index} disabled={busy} onChange={change} width={width} />
                 )}
@@ -776,6 +831,41 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
             </Animated.View>
           </View>
         )}
+        {busy ? (
+          <View
+            pointerEvents="none"
+            accessibilityLiveRegion="polite"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                zIndex: 25,
+                elevation: 25,
+                alignItems: 'center',
+                justifyContent: 'center',
+              },
+            ]}
+          >
+            <LiquidSurface
+              dark
+              glassStyle="regular"
+              tintColor="rgba(20, 24, 32, 0.82)"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 12,
+                paddingHorizontal: 20,
+                paddingVertical: 14,
+                borderRadius: radii.card,
+                borderCurve: 'continuous',
+              }}
+            >
+              <EditorialLoader size={20} color={c.lime} />
+              <Text style={[s.label, { color: c.white, fontSize: 15 }]}>
+                {w.savingFull}
+              </Text>
+            </LiquidSurface>
+          </View>
+        ) : null}
       </View>
     </View>
   )

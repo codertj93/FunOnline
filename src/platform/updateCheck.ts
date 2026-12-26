@@ -8,6 +8,7 @@
  */
 import Constants from 'expo-constants'
 import { Linking, Platform } from 'react-native'
+import { httpGetText } from '@/data/http'
 
 export const DEFAULT_DOWNLOAD_URL = 'https://www.pgyer.com/suishenhuabao'
 
@@ -121,18 +122,15 @@ export async function checkAndroidUpdate(): Promise<UpdateCheckResult> {
   if (!isAllowedUpdateUrl(current.downloadUrl)) {
     return { status: 'error', reason: 'host' }
   }
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 8000)
   try {
-    const res = await fetch(current.downloadUrl, {
+    const html = await httpGetText(current.downloadUrl, {
+      timeoutMs: 8000,
+      retries: 1,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Linux; Android 14) FunOnline',
         'Cache-Control': 'no-cache',
       },
-      signal: controller.signal,
     })
-    if (!res.ok) return { status: 'error', reason: 'network' }
-    const html = await res.text()
     const latest = parsePgyerRelease(html, current.downloadUrl)
     if (!latest) return { status: 'error', reason: 'parse' }
     const cmp = compareReleases(current, latest)
@@ -141,8 +139,6 @@ export async function checkAndroidUpdate(): Promise<UpdateCheckResult> {
       : { status: 'upToDate', current, latest }
   } catch {
     return { status: 'error', reason: 'network' }
-  } finally {
-    clearTimeout(timer)
   }
 }
 

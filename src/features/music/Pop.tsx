@@ -19,7 +19,7 @@ async function openSong(id: string) {
 }
 
 /** 站外曲目独立呈现，避免误进本地队列。 */
-export function ArtistLinks({ offline }: { offline: boolean }) {
+export function ArtistLinks() {
   const { colors: c, styles: s } = useTheme()
   const [expanded, setExpanded] = useState(false)
   const Chevron = expanded ? ChevronDown : ChevronRight
@@ -39,14 +39,13 @@ export function ArtistLinks({ offline }: { offline: boolean }) {
       {expanded && (
         <View style={{ paddingBottom: 8 }}>
           <Text style={[s.caption, { paddingBottom: 10 }]}>
-            {offline ? w.pop.offline : w.pop.notice}
+            {w.pop.notice}
           </Text>
           {weekndSongs.map((song) => (
             <Tap
               key={song.id}
               style={[s.row, s.rule, { minHeight: 52, paddingVertical: 8 }]}
               label={w.pop.open(song.title)}
-              disabled={offline}
               onPress={() => void openSong(song.id)}
             >
               <Text style={[s.label, { flex: 1 }]}>{song.title}</Text>

@@ -67,7 +67,8 @@ fi
 android_variant_matches() {
   local gradle="$PROJECT_ROOT/android/app/build.gradle"
   local manifest="$PROJECT_ROOT/android/app/src/main/AndroidManifest.xml"
-  [[ -f "$gradle" && -f "$manifest" ]] &&
+  # 即使变体没变，版本或插件配置变化后也要重新同步原生清单。
+  [[ -f "$gradle" && -f "$manifest" && ! "$PROJECT_ROOT/app.config.ts" -nt "$gradle" ]] &&
     grep -Eq "^[[:space:]]*applicationId[[:space:]]+['\"]${EXPECTED_APP_ID//./[.]}['\"]" "$gradle" &&
     grep -Fq "android:scheme=\"funonline-$BUILD_KIND\"" "$manifest"
 }
@@ -97,6 +98,7 @@ fi
 # 如需自定义架构，可通过环境变量 ANDROID_ARCHS 覆盖（例如 ANDROID_ARCHS=arm64-v8a,armeabi-v7a）。
 GRADLE_ARGS=("$GRADLE_TASK")
 if [ "$BUILD_KIND" = "preview" ]; then
+  SOURCE_DIGEST="$(python3 scripts/verify_distribution.py --source)"
   TARGET_ARCHS="${ANDROID_ARCHS:-arm64-v8a}"
   GRADLE_ARGS+=("-PreactNativeArchitectures=${TARGET_ARCHS}")
   log_step "正在执行 Gradle ${GRADLE_TASK}（APP_VARIANT=${BUILD_KIND} · ABI=${TARGET_ARCHS}）..."
@@ -128,6 +130,10 @@ for old_apk in "$OUT_DIR"/*.apk; do
   rm -f "$old_apk"
 done
 
+if [ "$BUILD_KIND" = "preview" ]; then
+  python3 scripts/verify_distribution.py --record "$SOURCE_DIGEST"
+fi
+
 APK_SIZE="$(du -h "$OUT_APK" | awk '{print $1}')"
 APK_SHA256="$(shasum -a 256 "$OUT_APK" | awk '{print $1}')"
 
@@ -136,7 +142,7 @@ printf '  应用标识：%s（%s）\n' "$EXPECTED_APP_ID" "$BUILD_KIND"
 printf '  文件大小：%s\n' "$APK_SIZE"
 printf '  SHA-256 ：%s\n' "$APK_SHA256"
 printf '  输出路径：%s\n' "$OUT_APK"
-printf '  提示：该文件位于 dist/apk/（已被 .gitignore 忽略），可直接拖入分发平台手动上传。\n'
+printf '  提示：该文件位于 dist/apk/（已被 .gitignore 忽略），分发请使用 scripts/publish_pgyer.py。\n'
 
 if [ "$AUTO_OPEN" -eq 1 ] && [ "$(uname -s)" = "Darwin" ] && [[ -t 0 ]]; then
   open -R "$OUT_APK" >/dev/null 2>&1 || true

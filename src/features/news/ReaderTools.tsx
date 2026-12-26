@@ -2,7 +2,7 @@
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { usePane } from '@/ui/Window'
-import { Icon, s, Tap } from '@/ui'
+import { Icon, radii, s, Tap } from '@/ui'
 import { Close } from '@/ui/icons'
 import { w } from '@/ui/words'
 import { copy } from './copy'
@@ -28,9 +28,10 @@ export function ReaderTools({ close }: { close: () => void }) {
         accessibilityRole="button" accessibilityLabel={w.close} onPress={close} />
       <SafeAreaView pointerEvents="box-none" style={[frame, { flex: 1, alignItems: 'flex-end' }]}>
         <ScrollView style={{
-          flexGrow: 0, marginTop: 54, marginHorizontal: 14, width: '92%', maxWidth: 340, borderRadius: 22,
+          flexGrow: 0, marginTop: 54, marginHorizontal: 14, width: '92%', maxWidth: 340,
+          borderRadius: radii.modal, borderCurve: 'continuous',
           borderWidth: StyleSheet.hairlineWidth, borderColor: ink + '40', backgroundColor: paper,
-        }} accessibilityViewIsModal onAccessibilityEscape={close} contentContainerStyle={{ padding: 15, gap: 12 }}>
+        }} accessibilityViewIsModal onAccessibilityEscape={close} contentContainerStyle={{ padding: 16, gap: 12 }}>
           <View style={s.spread}>
             <Text style={[s.label, { flex: 1, color: ink }]}>{copy.font}</Text>
             <Icon icon={Close} label={w.close} color={ink} onPress={close} />
@@ -62,5 +63,12 @@ export function ReaderTools({ close }: { close: () => void }) {
 }
 
 const styles = StyleSheet.create({
-  button: { flex: 1, minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  button: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: radii.chip,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 })

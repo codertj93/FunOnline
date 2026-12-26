@@ -33,19 +33,19 @@ import { art } from '@/data/catalog'
 import { useSession } from '@/platform/player'
 import { isNestedSubRoute } from '@/ui/adaptive'
 import { usePane, useReportDock } from '@/ui/Window'
-import { Tabs, usePathname, useSegments } from 'expo-router'
+import { Tabs, router, usePathname, useSegments } from 'expo-router'
 import { Landscape, Journal, MusicNotes, Profile } from '@/ui/icons'
 import { Mini } from '@/features/music'
-import { useTheme } from '@/ui'
+import { radii, useTheme } from '@/ui'
 import { LiquidSurface } from '@/ui/Glass'
 import { tapSelection } from '@/ui/haptics'
 import { w } from '@/ui/words'
 
 const sections = [
-  { name: '(wall)', Glyph: Landscape, title: w.tabs[0] },
-  { name: 'news', Glyph: Journal, title: w.tabs[1] },
-  { name: 'music', Glyph: MusicNotes, title: w.tabs[2] },
-  { name: 'library', Glyph: Profile, title: w.tabs[3] },
+  { name: '(wall)', href: '/' as const, Glyph: Landscape, title: w.tabs[0] },
+  { name: 'news', href: '/news' as const, Glyph: Journal, title: w.tabs[1] },
+  { name: 'music', href: '/music' as const, Glyph: MusicNotes, title: w.tabs[2] },
+  { name: 'library', href: '/library' as const, Glyph: Profile, title: w.tabs[3] },
 ]
 
 const PILL_PAD = 5
@@ -63,7 +63,6 @@ type TabBarProps = Parameters<
 function FloatingTabBar({
   state,
   emitter,
-  navigateToTab,
   insets,
 }: TabBarProps) {
   const { colors, isDark } = useTheme()
@@ -162,9 +161,11 @@ function FloatingTabBar({
         style={rail ? {
           position: 'absolute', left: insets.left + 10,
           bottom: (height - insets.top + insets.bottom - 260) / 2, width: 68,
+          zIndex: 20,
         } : {
           paddingHorizontal: Platform.OS === 'ios' ? 18 : 16,
           alignItems: 'center',
+          zIndex: 20,
         }}
       >
         <LiquidSurface
@@ -174,7 +175,7 @@ function FloatingTabBar({
           style={{
             width: '100%',
             maxWidth: 460,
-            borderRadius: 32,
+            borderRadius: radii.dock,
             borderCurve: 'continuous',
             boxShadow:
               Platform.OS === 'ios'
@@ -182,7 +183,7 @@ function FloatingTabBar({
                   ? '0 10px 30px rgba(0, 0, 0, 0.36)'
                   : '0 10px 30px rgba(22, 30, 41, 0.14)'
                 : undefined,
-            elevation: Platform.OS === 'android' ? 5 : undefined,
+            elevation: Platform.OS === 'android' ? 8 : undefined,
           }}
         >
           <View
@@ -262,9 +263,14 @@ function FloatingTabBar({
                       target: route.key,
                       canPreventDefault: true,
                     })
-                    if (!focused && !event.defaultPrevented) {
+                    if (event.defaultPrevented) return
+                    if (!focused) {
                       tapSelection()
-                      navigateToTab(route.key)
+                      // 使用 router.navigate(tab.href) 直达该 Tab 根首页，避免残留二级子页（如深链遗留的体验不同状态）遮蔽主界面。
+                      router.navigate(tab.href)
+                    } else if (!onRootTab) {
+                      tapSelection()
+                      router.navigate(tab.href)
                     }
                   }}
                 >

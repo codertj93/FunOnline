@@ -8,72 +8,88 @@
 
 `v0.1.0` · `iOS / Android` · `Expo SDK 58` · `React Native 0.88.2` · `TypeScript Strict`
 
-[下载体验](#下载体验) · [应用预览](#应用预览) · [功能与设计](#功能与设计) · [快速开始](#快速开始) · [开发脚本](#开发脚本) · [技术与结构](#技术与结构) · [测试与验收](#测试与验收) · [项目文档](#项目文档)
+[下载体验](#下载体验) · [应用预览](#应用预览) · [功能与设计](#功能与设计) · [开放数据与合规声明](#开放数据与合规声明) · [快速开始](#快速开始) · [开发脚本](#开发脚本) · [技术与结构](#技术与结构) · [测试与验收](#测试与验收) · [项目文档](#项目文档)
 
 </div>
 
 > [!NOTE]
-> 当前为**本地样本内测版**，开箱即用、无需登录。所有收藏、阅读偏好与播放快照均保存在本机，意见反馈仅生成本地回执；线上内容服务、后台播放与远程 OTA 更新暂未开放。
-
----
+> 本项目用于个人学习和非商业体验，无需登录。联网可加载公开内容，离线可浏览缓存或内置的 4 期样本。收藏、随笔、足迹与播放进度保存在本机。
 
 ## 下载体验
 
-| Android 预览版扫码下载 | 分发与安装信息 |
+| Android 预览版 | 版本与安装 |
 | :---: | :--- |
-| <img src="docs/screenshots/android-download-qr.png" width="164" height="164" alt="随身画报 Android 预览版蒲公英下载二维码" /> | **应用名称**：随身画报（`app.funonline.preview`）<br />**当前版本**：`v0.1.0` · Build 3（Android 独立离线预览版 · `arm64-v8a` · 无需 Metro）<br />**包体 / 更新**：45.1 MB · 2026-12-26<br />**在线下载**：[https://www.pgyer.com/suishenhuabao](https://www.pgyer.com/suishenhuabao)<br />**安装提示**：手机浏览器扫码或点击链接即可下载安装，首次安装需授权「允许安装未知来源应用」。iOS 端暂需通过本地 Xcode 模拟器或真机编译运行。 |
+| <img src="docs/screenshots/android-download-qr.png" width="150" height="150" alt="Android 预览版蒲公英下载二维码" /> | [蒲公英下载](https://www.pgyer.com/suishenhuabao) · **v0.1.0 Build 4** · 45.3 MB · 2026-12-26<br />`app.funonline.preview` · `arm64-v8a` · 独立运行，无需 Metro。iOS 请使用本地开发构建。 |
 
----
+本版修复 RSS 摘要中的网页标签、最近记录丢失及大字号换行问题。详见[验收记录](docs/qa/18-足迹与阅读验收.md)。
 
 ## 应用预览
 
-| 画报封面 | 全屏预览 | 阅读与伴听 |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/wallpapers.jpg" width="220" alt="画报选期与本期配乐" /> | <img src="docs/screenshots/preview.jpg" width="220" alt="居中页码与全屏图片" /> | <img src="docs/screenshots/news.jpg" width="220" alt="文章正文与伴听控制条" /> |
-| **乐库推荐** | **黑胶播放器** | **我的收藏** |
-| <img src="docs/screenshots/music.jpg" width="220" alt="本期配乐和原声曲目" /> | <img src="docs/screenshots/player.jpg" width="220" alt="黑胶唱机与右上角队列入口" /> | <img src="docs/screenshots/library.jpg" width="220" alt="本机收藏与最近浏览" /> |
+iPhone 17e · iOS 26.5 模拟器 · 2026-12-26
 
-<p align="center"><sub>截图采自 iOS 26.5 模拟器（黑胶播放器与播放队列为 iPhone 17，其余主界面为 iPhone 14）。</sub></p>
+| 画报 | 壁纸预览 | 阅读列表 |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/current/cover.jpg" width="220" alt="画报封面与本期配乐" /> | <img src="docs/screenshots/current/preview.jpg" width="220" alt="壁纸全屏预览" /> | <img src="docs/screenshots/current/reading.jpg" width="220" alt="阅读频道与文章标题" /> |
+| **文章摘要** | **最近浏览** | **最近收听** |
+| <img src="docs/screenshots/current/article.jpg" width="220" alt="少数派摘要与独立的原文入口" /> | <img src="docs/screenshots/current/browsing.jpg" width="220" alt="重启后的文章和壁纸足迹" /> | <img src="docs/screenshots/current/listening.jpg" width="220" alt="重启后的收听记录与暂停状态" /> |
 
 <details>
-<summary>查看夜读模式与半屏播放队列截图（iOS 26.5 / 27.3 模拟器）</summary>
+<summary>乐库、播放器与队列</summary>
 
-| 播放器队列 | 夜读正文 | 伴听页呼出队列 |
+| 乐库推荐 | 黑胶播放器 | 播放队列 |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/queue.jpg" width="220" alt="黑胶播放器中的半屏播放队列" /> | <img src="docs/screenshots/night-reading.jpg" width="220" alt="夜读模式下的文章与伴听栏" /> | <img src="docs/screenshots/queue-reading.jpg" width="220" alt="夜读模式下的半屏播放队列" /> |
+| <img src="docs/screenshots/current/music.jpg" width="220" alt="推荐与曲目列表" /> | <img src="docs/screenshots/current/player.jpg" width="220" alt="黑胶播放器暂停状态" /> | <img src="docs/screenshots/current/queue.jpg" width="220" alt="半屏播放队列" /> |
 
 </details>
 
-<details>
-<summary>查看历史折叠屏布局示例（早期 iPhone Duo 模拟器记录）</summary>
+### iPhone Duo · iOS 27.3 模拟器
 
-| 半折分屏 | 展开侧栏 |
+同一壁纸库在两种展开状态下的布局，采集于 2026-12-26。实体折叠屏尚未验证。
+
+| 半展开 · 左侧画报和底栏，右侧双列壁纸 | 全展开 · 侧栏导航和三列壁纸 |
 | :---: | :---: |
-| <img src="docs/screenshots/duo-book.jpg" width="380" alt="左侧画报与播控，右侧内容独立滚动" /> | <img src="docs/screenshots/duo-open.jpg" width="380" alt="竖向导航与多列内容" /> |
-
-以上为早期 iPhone Duo 模拟器布局记录，实体折叠屏仍待真机验证，详见[双端适配记录](docs/qa/10-双端适配实施记录.md)。
-
-</details>
-
----
+| <img src="docs/screenshots/duo-book.jpg" width="380" alt="半展开时左侧画报与右侧壁纸库分屏" /> | <img src="docs/screenshots/duo-open.jpg" width="380" alt="全展开时侧栏导航与多列壁纸库" /> |
 
 ## 功能与设计
 
-### 四大核心入口
-
 | 入口 | 核心体验 |
 | :--- | :--- |
-| **画报** | 横滑切换往期封面，点图进入全屏沉浸预览，点标题直达对应文章；壁纸库支持按题材筛选、排序与本地历史搜索。 |
-| **照片预览** | 横滑或点底部胶片切图，支持双击与捏合缩放；恢复原始倍率后下拉退出并精准回到来源页。 |
-| **阅读** | 支持精选、摄影、随笔与**我的随笔**四分段及频道筛选；支持新建、编辑、删除个人随笔/日记、从**本机相册或拍照**设置随笔配图封面并自动缓存防丢草稿（纯本机 SQLite 持久化）；正文可调字号、切换纸色/夜读、底部伴听及呼出队列，撤稿内容自动从列表与翻篇顺序排除。 |
-| **乐库** | 推荐、全部曲目、**本地音乐**与最近播放共享全局唯一黑胶播放器；支持通过系统文件选择器（多选）与 Android 文件夹批量导入本机音频（MP3/M4A/WAV/FLAC 等），**自动解析内嵌封面图与标题/歌手标签**并支持编辑重命名；支持列表循环/单曲/随机三模式、列表循环下「下一首优先播放」（5 秒内可撤销）及跨列表切队列保进度。 |
-| **我的** | 按壁纸、文章、音乐分组管理与检索本机收藏（固定顶栏与分段栏，横向丝滑切换零抖动），查看进程内最近浏览与最近收听；设置页支持**浅色 / 夜间 / 跟随系统**三态外观主题、Android 应用内检查更新、阅读偏好、图片缓存清理、异常演练与隐私说明。 |
+| **画报与壁纸库** | 晨、午、晚、夜四个时段编排画报，横滑换期，下拉刷新。壁纸库支持分类、排序、搜索、缩放预览与保存。 |
+| **阅读与随笔** | 精选、摄影、随笔与我的随笔四个频道。聚合三路中文 RSS 和一言短笺。文章保留署名、分段与原文入口，支持字号和夜读。个人随笔支持相册、拍照选封面与草稿恢复。 |
+| **乐库** | 推荐、全部曲目、本地音乐与最近播放共享一个播放器。支持公开流播、文件与目录导入、内嵌封面解析、三种播放模式和队列内撤销。 |
+| **我的** | 收藏按壁纸、文章、音乐分类，移除后可在标题栏撤销。打开壁纸预览或文章才记浏览，音频实际播放才记收听。两栏分别保留最近 30 条，重复访问置顶，重启后恢复。 |
+| **设置** | 切换外观、内容偏好与阅读字号，刷新在线内容，管理图片缓存和检查 Android 更新。在「阅读与记录」中可清空最近记录，保留收藏与当前播放。 |
 
 ### 产品与隐私边界
 
-- **跨栏连续、永不抢播**：换期、切换栏目、返回或打开队列均不会打断或替换正在播放的曲目；音频中断时画报与阅读页均可手动重试；冷启仅恢复暂停态快照。
-- **最小权限与本机数据**：壁纸存图在 iOS 仅申请写入权限（`addOnly`）、Android API 29+ 通过 MediaStore 直写，**零录音权限、零相册读取权限**；收藏、搜索历史、已读标记与播放进度均存储在本地 SQLite。
-- **曲目许可清晰**：随包 8 首流行音乐来自 CC0 音源，详见[音源与许可](docs/qa/14-流行音乐与来源.md)；The Weeknd 专区仅提供 Apple Music 外部跳转，不进入本地播放队列。
+- **跨栏连续、永不抢播**：换期、切分页、返回或打开队列均不会打断或替换正在播放的曲目；音频中断时画报与阅读页均可手动重试；冷启仅恢复暂停态快照，不自动外放。
+- **最小权限原则**：壁纸存图在 iOS 仅申请写入权限（`addOnly`）、Android API 29+ 通过 MediaStore 直写；随笔拍照选封面仅在点按拍照时按需申请相机权限；**零录音权限、零全局相册读取权限、零第三方统计埋点**。
+
+---
+
+## 开放数据与合规声明
+
+> [!IMPORTANT]
+> **非商业学习声明**：本项目仅面向个人学习、跨端工程实践与非商业展示，不用于任何商业盈利、广告变现、内容二次分发或上架商业应用商店。如任何版权方或内容提供方对本项目的公开接口调用或摘要展示存在异议，欢迎通过 [GitHub Issues](https://github.com/codertj93/FunOnline/issues) 告知，将在核实后第一时间移除对应数据源。
+
+### 实时公开数据源与许可边界
+
+所有在线数据均通过公开、免密钥（Zero-Key）的标准 HTTPS 接口按需直连读取，**仓库与客户端不含任何第三方私有 API Key、抓取破解逻辑或绕过付费墙行为**：
+
+| 内容域 | 数据来源 | 协议与展示方式 | 版权与合规边界 |
+| :--- | :--- | :--- | :--- |
+| **每日壁纸** | [Bing 每日一图（zh-CN）](https://www.bing.com/) | 公开每日壁纸 JSON 接口 | 保留原图标题与摄影师/图库版权署名（`© ...`），仅供个人学习欣赏，不得用于商业再分发。 |
+| **精选摄影** | [Lorem Picsum](https://picsum.photos/)（精选 Unsplash 摄影） | 公开列表与裁剪图片 HTTPS 接口 | 显式展示摄影师署名与 Unsplash 开放摄影许可说明，并保留原图来源链接。 |
+| **中文阅读** | [理想生活实验室](https://www.toodaylab.com/) · [爱范儿](https://www.ifanr.com/) · [少数派](https://sspai.com/) | 站点官方公开 RSS Feed（XML） | 仅清洗并展示公开 Feed 内的标题、作者、配图与摘要，**绝不声明为原创**；每篇均标注来源与「原文版权归原作者所有」，并通过精确域名白名单提供「阅读参考原文」跳转原站。 |
+| **每日短笺** | [一言 Hitokoto](https://hitokoto.cn/) | 公开公益语录 HTTPS 接口 | 仅聚合诗词、文学与哲学短句并完整保留出处与作者署名。 |
+| **在线音乐** | [Audius 开放音乐网络](https://audius.co/) | 官方公开开放 API（无密钥直连流播） | 仅实时流式播放创作者允许公开流播（`is_streamable=true`）的曲目，保留音乐人署名；**不提供在线音频下载或盗链转存**，队列按稳定 ID 保存，足迹只附带公开展示信息，不保存流播地址。 |
+| **离线内置音源** | Free Music Archive（HoliznaCC0） | 随包内置 8 首 CC0 音乐 + 4 段试听样音 | 遵循 CC0 1.0 协议，详见[音源与许可](docs/qa/14-流行音乐与来源.md)；The Weeknd 专区仅提供 Apple Music 外部跳转，不进入本地播放队列。 |
+
+### 数据使用与本地存储约束
+
+1. **严格 HTTPS 与域名白名单**：所有外链跳转与远端图片保存均经 [rules.ts](src/data/rules.ts) 与 [rss.ts](src/data/rss.ts) 校验，拦截非 `https:`、`javascript:` 及携带凭据的链接；RSS HTML 正文强制剥离 `<script>` / `<style>` / `<iframe>`。
+2. **离线优雅降级、绝不伪装在线**：任何上游接口超时（单源 6.5–7.5s 隔离超时）、限流或设备离线时，互不阻塞并自动回落至本地缓存或内置 4 期样本，设置页如实展示「实时在线 / 已加载本地缓存 / 当前为本地样板」状态。
+3. **本机数据完全由用户掌控**：收藏、最近记录、公开内容快照、随笔与草稿、本地导入音乐副本与播放进度均仅存于用户设备本地，卸载应用或清理存储即可彻底清除，不向任何服务器回传搜索词、阅读足迹或反馈正文。
 
 ---
 
@@ -128,7 +144,7 @@ npm run android -- --no-bundler
 | `3` | 启动 Android 模拟器、配置端口转发并编译开发包 | [启动Android模拟器.command](scripts/dev/启动Android模拟器.command) |
 | `4` | 仅唤起已安装的双端开发包（需先运行本工程 Metro） | 仅控制台 |
 | `5` | 清理 CMake 缓存并执行 `expo prebuild --clean` | 仅控制台 |
-| `6` | 执行提交前 7 项全量质量校验 | [提交前全量校验.command](scripts/dev/提交前全量校验.command) |
+| `6` | 执行提交前 8 项全量质量校验 | [提交前全量校验.command](scripts/dev/提交前全量校验.command) |
 | `7` | 仅停止 **FunOnline** 的 Metro 服务 | [停止Metro服务.command](scripts/dev/停止Metro服务.command) |
 | `8` | 停止 **当前用户所有工程** 的 Metro 服务 | [停止全部Metro服务.command](scripts/dev/停止全部Metro服务.command) |
 | `9` | 打包 Android 独立预览 Release APK（输出至 `dist/apk/`） | [打包Android安装包.command](scripts/dev/打包Android安装包.command) |
@@ -165,9 +181,9 @@ npm run android:apk:clean
 | 维度 | 选型与工程实践 |
 | :--- | :--- |
 | **应用框架** | Expo SDK 58（CNG 连续原生生成）· React Native 0.88.2（New Architecture / Fabric）· Expo Router 文件路由 · TypeScript Strict |
-| **视觉与动效** | 浅/深双色品牌启动页与无跳变画报帷幕（`expo-splash-screen`）· 全局浅色/夜间/跟随系统三态主题 · iOS 26 原生 Liquid Glass 折射（`expo-glass-effect` + `expo-blur`，自动守卫「降低透明度」）· Reanimated 4 · Gesture Handler 3 · 标准化通用控件库 |
-| **媒体引擎** | 根级单实例 `expo-audio` 会话引擎 + `generation` 代次防串音保护 · 零全局权限本机音频批量导入（`expo-document-picker` + SAF 目录导入）· 纯 TS 二进制 MP3/M4A/FLAC 内嵌封面与标签解析 · 系统相册/相机随笔封面选择（`expo-image-picker`）· `expo-image` · `expo-media-library` |
-| **状态与数据** | Zustand（播放会话投影）· TanStack Query（内容目录缓存）· `expo-sqlite`（STRICT Schema、事务升级与故障降级）· OpenAPI 3.1 契约校验 |
+| **视觉与动效** | 浅/深双色品牌启动页与画报帷幕（`expo-splash-screen`）· 全局浅色/夜间/跟随系统三态主题 · 统一远端图像原语（`RemoteImage`：加载中仅扫光骨架、加载失败才展示静默兜底图 `Placeholder.tsx`）与同步安全区容器（`SafeScreen`）· 原生多页水平分页（`TabPager`）+ UI 线程连续进度标题联动 · iOS 26 原生 Liquid Glass 折射（`expo-glass-effect` + `expo-blur`，自动守卫「降低透明度」）· Reanimated 4 · Gesture Handler 3 |
+| **媒体引擎** | 根级单实例 `expo-audio` 会话引擎 + `generation` 代次防串音保护 · 在线 HTTPS 流媒体与本地导入音频统一播放 · 零全局权限本机音频批量导入（`expo-document-picker` + SAF 目录导入）· 纯 TS 二进制 MP3/M4A/FLAC 内嵌封面与标签解析 · 系统相册/相机随笔封面选择（`expo-image-picker`）· `expo-image` · `expo-media-library` |
+| **状态与数据** | 全站统一 HTTPS 网络层（`http.ts`：协议校验、超时控制、瞬断重试与结构化 `HttpError`）+ 类型安全偏好存储（`storage.ts`）· 零依赖 RSS/Atom 解析器（`rss.ts`）+ 免费开放活数据采集层（`liveSources.ts` / `live.ts`）· Zustand · TanStack Query · `expo-sqlite`（STRICT Schema、事务升级、缓存、远端收藏快照和本机足迹）· OpenAPI 3.1 契约校验 |
 | **分发与隔离** | `development` / `preview` / `production` 三变体包名与 URL Scheme 隔离 · `fingerprint` 运行时版本策略 · 未授权前阻断生产构建 |
 
 ### 目录职责
@@ -175,12 +191,12 @@ npm run android:apk:clean
 | 目录 | 职责说明 |
 | :--- | :--- |
 | [src/app](src/app) | 根布局、四栏主导航（`(tabs)`）、全屏图片预览（`photo/[id]`）、播放器（`player`）与队列（`queue`）路由 |
-| [src/features](src/features) | 画报封面、壁纸库、阅读与伴听、乐库与队列、我的收藏、意见反馈与异常演练模块 |
-| [src/ui](src/ui) | 全局日夜主题（`theme.ts`）、标准化控件（`Controls.tsx`）、品牌启动帷幕（`LaunchScreen.tsx`）、中文文案资源、Liquid Glass 封装、黑胶唱机动效与零抖动横向分段手势 |
-| [src/data](src/data) | 本地样板目录、本地导入音乐与个人随笔/草稿持久化、选期映射、OpenAPI 契约适配、SQLite 存储与领域纯规则 |
-| [src/platform](src/platform) | 全局根级 `expo-audio` 播放会话引擎、本机音频文件导入器、Android 应用内更新检查、相册最小权限写入适配器与进程内诊断计数 |
+| [src/features](src/features) | 画报封面、壁纸库、阅读与个人随笔（含键盘避让编辑器与自适应伴读栏）、乐库（按 `index` / `Playlist` / `MiniPlayer` / `PlayerScreen` / `Queue` 分层拆解）、我的（按 `index` / `Favorites` / `Settings` / `Storage` / `hooks` 分层拆解）及意见反馈模块 |
+| [src/ui](src/ui) | 全局日夜主题（`theme.ts`）、统一远端图像（`RemoteImage.tsx`）与加载失败兜底插画（`Placeholder.tsx`）、原生多页分页（`TabPager.tsx`）、四域专属扫光骨架屏（`Skeleton.tsx`）、标准化控件（`Controls.tsx`）、品牌启动帷幕（`LaunchScreen.tsx`）、中文文案资源、Liquid Glass 封装与黑胶唱机动效 |
+| [src/data](src/data) | 统一 HTTPS 请求底层（`http.ts`）、类型安全 JSON 偏好存储（`storage.ts`）、零依赖 RSS/Atom 清洗（`rss.ts`）、零密钥活数据采集与四时段策展（`liveSources.ts` / `live.ts`）、本地样板目录、本地导入音乐与个人随笔持久化、SQLite 存储与领域纯规则 |
+| [src/platform](src/platform) | 全局根级 `expo-audio` 播放会话引擎、本机音频文件导入器、随笔图片选择器、Android 应用内更新检查、远端/本地相册最小权限写入适配器与进程内诊断计数 |
 | [modules](modules) · [plugins](plugins) | `FunWindow` 原生窗口探针模块、Android 工具链与包体精简 CNG 配置插件 |
-| [tests](tests) | 业务规则、SQLite 迁移、音频故障与会话状态、路由导航及仓库完整性自动化单测 |
+| [tests](tests) | 统一 HTTP 层与重试、活数据解析/降级/偏好与骨架屏状态机、业务规则、SQLite 迁移、音频故障与会话状态、路由导航及仓库完整性自动化单测 |
 
 ---
 
@@ -188,22 +204,29 @@ npm run android:apk:clean
 
 ### 提交前全量门禁
 
-合并或提交代码前执行全量检查，覆盖 TypeScript 严格检查、ESLint、107 项自动化单测、OpenAPI 契约、SQLite Schema、Expo 依赖一致性、`expo-doctor`、README 相对链接与敏感文件审计：
+每次提交和推送前，先确认最新预览 APK 已分发到蒲公英。全量检查覆盖 TypeScript 严格检查、ESLint、自动化单测、OpenAPI 契约、SQLite Schema、Expo 依赖一致性、`expo-doctor`、README 链接、敏感文件审计和分发核验：
 
 ```sh
 bash scripts/dev/提交前全量校验.command
 npm run verify:archive
 ```
 
-### 双端冒烟与异常演练
+### 蒲公英分发与提交检查
 
-- **界面异常演练**：进入「我的 → 设置 → 体验不同状态」，可一键注入稿件撤回、音频中断、离线断网、请求限流等状态，验证结束后点「恢复正常浏览」即可复原。
+[发布脚本](scripts/publish_pgyer.py) 默认只读。取得分发授权并验证候选包后，使用 `python3 scripts/publish_pgyer.py --publish "本次更新说明"` 上传。脚本仅更新原 Android 预览渠道，阻止相同或更低构建号重复发布。若上传后查询超时，先复核后台，避免重复上传。
+
+分发机使用本地 Git 配置 `funonline.pgyerAppId` 指定应用标识。API Key 从当前用户的 macOS 登录钥匙串读取，仅供分发脚本使用。禁止把密钥写入代码、配置文件、命令参数或更新说明。
+
+[分发核验](scripts/verify_distribution.py) 比对源码、预览 APK 的 SHA-256、本地分发回执、公开页当前版本标识和 README 下载信息。构建和分发回执均保留在被忽略的 `dist/apk/`。仅文档改动可复用已核验的包。分发机通过 `git config --local core.hooksPath .githooks` 启用提交前检查。钩子不读取密钥、不上传文件，无法核实时停止提交。
+
+### 双端冒烟与冷启测量
+
 - **Android 冒烟与冷启测量**（使用 `adb devices` 中的实际模拟器序列号）：
   ```sh
   python3 scripts/android_smoke.py emulator-5554
   ```
   冷启测量请使用 [android_startup.py](scripts/android_startup.py)（运行前请阅读[启动与首屏测试说明](docs/qa/12-启动与首屏.md)）。
-- **验收记录**：[十六轮走查记录](docs/qa/17-十二轮走查.md) · [第五版原生验收](docs/qa/16-第五版交互验收.md)。
+- **验收记录**：[本轮足迹、阅读与双端验收](docs/qa/18-足迹与阅读验收.md) · [历史走查记录](docs/qa/17-十二轮走查.md) · [第五版原生验收](docs/qa/16-第五版交互验收.md)。
 
 ---
 

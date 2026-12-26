@@ -10,6 +10,7 @@
 import { create } from 'zustand'
 import { art } from '@/data/catalog'
 import { persist, value } from '@/data/library'
+import { forgetRecent } from '@/data/visits'
 import { recordFault } from '@/platform/diagnostics'
 
 export const NOTE_CATEGORIES = ['随笔', '日记', '摄影', '摘录'] as const
@@ -243,7 +244,9 @@ export function saveLocalNote(input: {
 export function deleteLocalNote(id: string): boolean {
   const existing = useNotesStore.getState().notes
   if (!existing.some((n) => n.id === id)) return false
-  return commitNotes(existing.filter((n) => n.id !== id))
+  if (!commitNotes(existing.filter((n) => n.id !== id))) return false
+  forgetRecent('article', id)
+  return true
 }
 
 /** 读取未发布的本地随笔草稿。 */

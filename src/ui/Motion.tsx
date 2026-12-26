@@ -11,6 +11,7 @@ import {
   Text,
   View,
   type LayoutChangeEvent,
+  type ScrollViewInstance,
   type StyleProp,
   type ViewStyle,
 } from 'react-native'
@@ -18,12 +19,14 @@ import Animated, {
   Easing,
   ReduceMotion,
   cancelAnimation,
+  interpolateColor,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withRepeat,
   withSpring,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated'
 import { tapLight, tapSelection } from './haptics'
 import { useTheme } from './theme'
@@ -140,88 +143,6 @@ export function EditorialLoader({
   )
 }
 
-/**
- * 自定义骨架占位条（ShimmerBox）
- * 以温润沙白底色配合 UI 线程轻柔呼吸光效，避免刺眼的强闪烁或全屏空白。
- */
-export function ShimmerBox({
-  height,
-  width = '100%',
-  radius = 12,
-  style,
-}: {
-  height: number
-  width?: number | `${number}%`
-  radius?: number
-  style?: StyleProp<ViewStyle>
-}) {
-  const { colors } = useTheme()
-  const reduced = useReducedMotion()
-  const opacity = useSharedValue(0.62)
-
-  useEffect(() => {
-    if (reduced) {
-      opacity.set(0.72)
-      return
-    }
-    opacity.set(
-      withRepeat(
-        withTiming(1, { duration: 860, easing: Easing.inOut(Easing.sin) }),
-        -1,
-        true,
-      ),
-    )
-    return () => cancelAnimation(opacity)
-  }, [reduced, opacity])
-
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: opacity.get(),
-  }))
-
-  return (
-    <Animated.View
-      accessible={false}
-      style={[
-        {
-          height,
-          width,
-          borderRadius: radius,
-          borderCurve: 'continuous',
-          backgroundColor: colors.shimmer,
-        },
-        style,
-        animStyle,
-      ]}
-    />
-  )
-}
-
-/**
- * 组合式画报内容流骨架屏（FeedSkeleton）
- * 贴合首屏大图 + 双列作品网格的真实版式，降低加载时的版面跳变感。
- */
-export function FeedSkeleton() {
-  return (
-    <View style={{ gap: 16 }}>
-      <ShimmerBox height={230} radius={16} />
-      <View style={{ gap: 8 }}>
-        <ShimmerBox height={22} width="58%" radius={6} />
-        <ShimmerBox height={14} width="36%" radius={5} />
-      </View>
-      <View style={{ flexDirection: 'row', gap: 12 }}>
-        <View style={{ flex: 1, gap: 8 }}>
-          <ShimmerBox height={148} radius={14} />
-          <ShimmerBox height={15} width="72%" radius={5} />
-        </View>
-        <View style={{ flex: 1, gap: 8 }}>
-          <ShimmerBox height={148} radius={14} />
-          <ShimmerBox height={15} width="64%" radius={5} />
-        </View>
-      </View>
-    </View>
-  )
-}
-
 // 让触控节点直接参与父行的 flex 分列，避免内层动画视图撑宽整行。
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
@@ -290,25 +211,80 @@ export function SpringPressable({
   )
 }
 
+type TabBox = { x: number; width: number }
+
+/** 单个分段标题：传入连续 progress 时在 UI 线程 1:1 实时过渡文字颜色与微缩放，消除切段跳变。 */
+function SegmentTitle({
+  label,
+  index,
+  chosen,
+  night,
+  progress,
+}: {
+  label: string
+  index: number
+  chosen: boolean
+  night: boolean
+  progress?: SharedValue<number>
+}) {
+  const activeColor = night ? '#F3EFE8' : '#201F1B'
+  const inactiveColor = night ? 'rgba(243,239,232,0.68)' : '#65605A'
+
+  const animatedTextStyle = useAnimatedStyle(() => {
+    if (!progress) {
+      return {
+        color: chosen ? activeColor : inactiveColor,
+        transform: [{ scale: chosen ? 1.03 : 1 }],
+      }
+    }
+    const focus = Math.max(0, Math.min(1, 1 - Math.abs(progress.get() - index)))
+    return {
+      color: interpolateColor(focus, [0, 1], [inactiveColor, activeColor]),
+      transform: [{ scale: 1 + focus * 0.04 }],
+    }
+  })
+
+  return (
+    <Animated.Text
+      style={[
+        {
+          fontSize: 15,
+          lineHeight: 20,
+          fontWeight: chosen ? '700' : '500',
+        },
+        animatedTextStyle,
+      ]}
+    >
+      {label}
+    </Animated.Text>
+  )
+}
+
 /**
  * 自定义平滑滑动指示器分段条（SlidingSegments）
- * 通过 onLayout 精确测量每个分段位置，在 UI 线程移动橙色下划线，
- * 兼顾 200% 大字体横向滚动与 48pt 触控热区。
+ * - 支持传入 TabPager 的 UI 线程连续 progress，实现拖拽期间指示条与标题颜色 1:1 实时跟手联动；
+ * - 未传入 progress 时自动回退为离散弹簧切换，兼容所有单页或轻量分段场景；
+ * - 兼顾 200% 大字体横向滚动与 48pt 触控热区。
  */
 export function SlidingSegments({
   items,
   active,
   select,
   dark,
+  progress,
 }: {
   items: string[]
   active: number
   select: (index: number) => void
   dark?: boolean
+  progress?: SharedValue<number>
 }) {
   const { isDark } = useTheme()
   const night = dark ?? isDark
-  const layouts = useRef<Record<number, { x: number; width: number }>>({})
+  const layouts = useRef<Record<number, TabBox>>({})
+  const tabScrollRef = useRef<ScrollViewInstance>(null)
+  const tabBarWidthRef = useRef(0)
+  const boxesSV = useSharedValue<TabBox[]>([])
   const [measured, setMeasured] = useState(false)
   const pillX = useSharedValue(0)
   const pillW = useSharedValue(0)
@@ -326,20 +302,71 @@ export function SlidingSegments({
   }
 
   useEffect(() => {
-    syncIndicator(active, true)
+    if (!progress) {
+      syncIndicator(active, true)
+    }
+    // 大字模式或窄屏下横向滑动分段条时，自动将当前选中标题居中滚入可见区域
+    const box = layouts.current[active]
+    const barW = tabBarWidthRef.current
+    if (box && barW > 0) {
+      const targetX = Math.max(0, box.x + box.width / 2 - barW / 2)
+      tabScrollRef.current?.scrollTo({ x: targetX, animated: true })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, measured])
+  }, [active, measured, progress])
 
-  const indicatorStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: pillX.get() + pillW.get()/2 - 14 }],
-    width: 28,
-    opacity: pillW.get() > 0 ? 1 : 0,
-  }))
+  const indicatorStyle = useAnimatedStyle(() => {
+    if (progress) {
+      const boxes = boxesSV.get()
+      if (boxes.length === 0) {
+        return { opacity: 0, width: 28, transform: [{ translateX: 0 }] }
+      }
+      const max = boxes.length - 1
+      const p = Math.max(0, Math.min(max, progress.get()))
+      const lo = Math.floor(p)
+      const hi = Math.min(max, lo + 1)
+      const t = p - lo
+      const a = boxes[lo]
+      const b = boxes[hi] ?? a
+      if (!a || !b || a.width <= 0) {
+        return { opacity: 0, width: 28, transform: [{ translateX: 0 }] }
+      }
+      const centerA = a.x + a.width / 2
+      const centerB = b.x + b.width / 2
+      const center = centerA + (centerB - centerA) * t
+      // 滑动中段指示条微幅弹性延展，落位时平滑收敛至 28pt，强化跟手质感
+      const width = 28 + Math.sin(t * Math.PI) * 14
+      return {
+        opacity: 1,
+        width,
+        transform: [{ translateX: center - width / 2 }],
+      }
+    }
+    return {
+      transform: [{ translateX: pillX.get() + pillW.get() / 2 - 14 }],
+      width: 28,
+      opacity: pillW.get() > 0 ? 1 : 0,
+    }
+  })
 
   const handleLayout = (index: number) => (event: LayoutChangeEvent) => {
     const { x, width } = event.nativeEvent.layout
     layouts.current[index] = { x, width }
-    if (index === active) {
+    const snapshot: TabBox[] = []
+    let allReady = true
+    for (let k = 0; k < items.length; k++) {
+      const b = layouts.current[k]
+      if (!b) {
+        allReady = false
+        snapshot.push({ x: 0, width: 0 })
+      } else {
+        snapshot.push(b)
+      }
+    }
+    if (allReady || snapshot.some((b) => b.width > 0)) {
+      boxesSV.set(snapshot)
+    }
+    if (index === active && !progress) {
       syncIndicator(index, measured)
       if (!measured) setMeasured(true)
     }
@@ -347,8 +374,15 @@ export function SlidingSegments({
 
   return (
     <ScrollView
+      ref={tabScrollRef}
       horizontal
+      bounces={false}
+      overScrollMode="never"
+      keyboardShouldPersistTaps="always"
       showsHorizontalScrollIndicator={false}
+      onLayout={(e) => {
+        tabBarWidthRef.current = e.nativeEvent.layout.width
+      }}
       style={{ flexGrow: 0 }}
       contentContainerStyle={{
         flexGrow: 1,
@@ -389,27 +423,18 @@ export function SlidingSegments({
               minHeight: 48,
               flexGrow: 1,
               minWidth: 64,
-              paddingHorizontal: 16,
+              paddingHorizontal: 14,
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <Text
-              style={{
-                fontSize: 15,
-                lineHeight: 20,
-                fontWeight: chosen ? '700' : '500',
-                color: chosen
-                  ? night
-                    ? '#F3EFE8'
-                    : '#201F1B'
-                  : night
-                    ? 'rgba(243,239,232,0.68)'
-                    : '#65605A',
-              }}
-            >
-              {label}
-            </Text>
+            <SegmentTitle
+              label={label}
+              index={i}
+              chosen={chosen}
+              night={night}
+              progress={progress}
+            />
           </Pressable>
         )
       })}

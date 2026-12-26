@@ -1,42 +1,17 @@
 /**
- * 虚拟化内容流容器（Feed）
+ * 虚拟化内容流容器（Feed / FeedList）
  *
  * 替代普通 ScrollView 渲染长列表，控制首屏渲染数量与窗口大小，避免百图翻阅内存泄漏；
- * 通过 useScrollAnchor 实现 iOS 与 Android 双端一致的分段滚动位置记忆与恢复；
- * 内置 swipe 分段切换手势仅作用于内容区，固定顶栏（navigation）绝不跟随位移，根治切段抖动。
+ * FeedList 供 TabPager 内各分页独立挂载并各自保留原生滚动位置，Feed 提供单页虚拟化骨架。
  */
 import { usePane } from '@/ui/Window'
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { FlatList, RefreshControl, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useScrollToTop } from 'expo-router'
 import { useFloatingClearance } from './Glass'
-import { SegmentSwipe } from './SegmentSwipe'
 import { restoreRow } from './adaptive'
-import { useTheme } from './theme'
-
-/** 分段滚动锚点契约：读写仅在 Effect 与 onScroll 回调内发生，满足 React 19 渲染纯度约束 */
-export type ScrollAnchor = {
-  key: number
-  get: (key: number) => number
-  set: (key: number, y: number) => void
-}
-
-/** 为多标签页（如推荐/分类/最新或资讯频道）创建独立的内存滚动锚点记录 */
-export function useScrollAnchor(key: number): ScrollAnchor {
-  const positions = useRef<Record<number, number>>({})
-  const get = useCallback((k: number) => positions.current[k] ?? 0, [])
-  const set = useCallback((k: number, y: number) => {
-    positions.current[k] = y
-  }, [])
-  return { key, get, set }
-}
-
-export type SwipeConfig = {
-  index: number
-  count: number
-  onChange: (next: number) => void
-}
+import { pageGutter, useTheme } from './theme'
 
 export type FeedProps<T> = {
   /** 大图占据首屏时只预挂下一行，避免一次解码多屏图片。 */
@@ -45,45 +20,38 @@ export type FeedProps<T> = {
   items: T[]
   keyOf: (item: T) => string
   render: (item: T, index: number) => ReactNode
-  /** 固定导航不参与列表头部测量，也不跟随内容区横向滑动，彻底消除切段抖动。 */
+  /** 固定导航不参与列表头部测量。 */
   navigation?: ReactNode
-  /** 可选内容区横向切段手势，仅包裹列表主体，顶栏始终保持固定。 */
-  swipe?: SwipeConfig
   children: ReactNode
   footer?: ReactNode
   bottom?: boolean
-  anchor?: ScrollAnchor
   refresh?: () => void
   loading?: boolean
   gap?: number
 }
 
 /**
- * 通用虚拟化列表页骨架
- * 支持下拉刷新、键盘自动避让、重复点击 Tab 回顶（useScrollToTop）、日夜主题切换及宽屏居中阅读约束。
+ * 单页虚拟化列表本体（FeedList）
+ * 供 TabPager 内每个分页独立挂载，各自保留原生滚动位置，绝不因切换分段替换数据源或强行重置偏移。
  */
-export function Feed<T>({
+export function FeedList<T>({
   items,
   groupIds,
   keyOf,
   render,
   children,
-  navigation,
-  swipe,
   footer,
   bottom,
-  anchor,
   refresh,
   loading = false,
   gap = 16,
   initialRows = 6,
-}: FeedProps<T>) {
+  scrollToTop = true,
+}: Omit<FeedProps<T>, 'navigation'> & { scrollToTop?: boolean }) {
   const { colors } = useTheme()
   const ref = useRef<FlatList<T>>(null)
-  const { usable: width, frame, fontScale } = usePane(bottom)
+  const { usable: width, fontScale } = usePane(bottom)
   const floatingBottom = useFloatingClearance(true)
-  const anchorKey = anchor?.key
-  const getAnchor = anchor?.get
 
   // 记录首个可见作品而非行号。列数变化后同一 ID 可能在新行中间。
   const point = useRef<{ id: string; index: number; fraction: number } | null>(null)
@@ -94,10 +62,6 @@ export function Feed<T>({
   useLayoutEffect(() => {
     current.current = { items, groupIds, keyOf }
   })
-  useLayoutEffect(() => {
-    point.current = null
-    heights.current.clear()
-  }, [anchorKey])
   useLayoutEffect(() => {
     const saved = point.current
     if (!saved) return
@@ -119,19 +83,16 @@ export function Feed<T>({
       pending.current = null
     }
   }, [width, fontScale])
-  useScrollToTop(ref)
 
-  useEffect(() => {
-    if (anchorKey === undefined || !getAnchor) return
-    const y = getAnchor(anchorKey)
-    ref.current?.scrollToOffset({ offset: y, animated: false })
-  }, [anchorKey, getAnchor])
+  const activeTopRef = useRef<FlatList<T>>(null)
+  useScrollToTop(scrollToTop ? ref : activeTopRef)
 
-  const listNode = (
+  return (
     <FlatList
       ref={ref}
       data={items}
       keyExtractor={keyOf}
+      nestedScrollEnabled
       onScrollToIndexFailed={({ index, averageItemLength }) => {
         ref.current?.scrollToOffset({
           offset: header.current + index * averageItemLength,
@@ -180,7 +141,6 @@ export function Feed<T>({
       onScroll={({ nativeEvent }) => {
         const y = Math.max(0, nativeEvent.contentOffset.y)
         if (pending.current !== null) return
-        if (anchor) anchor.set(anchor.key, y)
         let local = y - header.current
         point.current = null
         if (local < 0) return
@@ -200,7 +160,7 @@ export function Feed<T>({
       }}
       scrollEventThrottle={80}
       contentContainerStyle={{
-        paddingHorizontal: width < 360 ? 16 : width >= 600 ? 24 : 20,
+        paddingHorizontal: pageGutter(width),
         paddingTop: 10,
         paddingBottom: bottom ? 40 : floatingBottom,
         maxWidth: 780,
@@ -209,6 +169,19 @@ export function Feed<T>({
       }}
     />
   )
+}
+
+/**
+ * 通用虚拟化列表页骨架
+ * 支持下拉刷新、键盘自动避让、重复点击 Tab 回顶（useScrollToTop）、日夜主题切换及宽屏居中阅读约束。
+ */
+export function Feed<T>({
+  navigation,
+  bottom,
+  ...rest
+}: FeedProps<T>) {
+  const { colors } = useTheme()
+  const { frame } = usePane(bottom)
 
   return (
     <SafeAreaView
@@ -218,17 +191,7 @@ export function Feed<T>({
       style={[frame, { flex: 1, backgroundColor: colors.paper }]}
     >
       {navigation}
-      {swipe ? (
-        <SegmentSwipe
-          index={swipe.index}
-          count={swipe.count}
-          onChange={swipe.onChange}
-        >
-          {listNode}
-        </SegmentSwipe>
-      ) : (
-        listNode
-      )}
+      <FeedList {...rest} bottom={bottom} />
     </SafeAreaView>
   )
 }

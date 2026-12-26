@@ -10,11 +10,38 @@
 import { useMemo } from 'react'
 import { Platform, StyleSheet, useColorScheme } from 'react-native'
 import { create } from 'zustand'
-import { persist, value } from '@/data/library'
+import { readJsonPref, writeJsonPref } from '@/data/storage'
 import { recordFault } from '@/platform/diagnostics'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type ColorScheme = 'light' | 'dark'
+
+/** 全站统一圆角设计令牌：消除各页零散硬编码，确保卡片、控件、封面与弹层视觉高度一致。 */
+export const radii = {
+  /** 标准信息卡片与 Toast 浮层 */
+  card: 16,
+  /** 输入框、主按钮与弹框操作按钮 */
+  control: 14,
+  /** 筛选胶囊、标签选项与统计小块 */
+  chip: 12,
+  /** 大图封面、文章题图与壁纸网格 */
+  media: 12,
+  /** 列表缩略图与方形唱片封套 */
+  thumb: 10,
+  /** 轻量弹出面板（如阅读排版设置） */
+  modal: 20,
+  /** 底部上滑抽屉与确认面板 */
+  sheet: 28,
+  /** 底部悬浮胶囊（导航底栏、迷你条与伴读条） */
+  dock: 32,
+  /** 全圆角徽章与按钮 */
+  pill: 999,
+} as const
+
+/** 全站统一水平页边距：窄屏 16pt、常规手机 20pt、宽屏/平板 24pt，保证顶栏与正文同一垂直对齐线。 */
+export function pageGutter(usableWidth: number): number {
+  return usableWidth < 360 ? 16 : usableWidth >= 600 ? 24 : 20
+}
 
 /** 浅色主题语义色板 */
 export const lightPalette = {
@@ -97,16 +124,14 @@ export function resolveColorScheme(
 }
 
 const useThemeStore = create<{ mode: ThemeMode }>(() => ({
-  mode: parseThemeMode(value('appTheme')),
+  mode: readJsonPref('appTheme', parseThemeMode),
 }))
 
 /** 切换全局应用主题并同步写入本机 SQLite 偏好。 */
 export function setThemeMode(mode: ThemeMode) {
   if (!validModes.includes(mode)) return
   useThemeStore.setState({ mode })
-  try {
-    persist('appTheme', JSON.stringify(mode))
-  } catch {
+  if (!writeJsonPref('appTheme', mode)) {
     recordFault('audioSnapshot')
   }
 }
@@ -193,11 +218,11 @@ export function buildTypography(colors: Palette) {
       backgroundColor: colors.white,
       borderColor: colors.line,
       borderWidth: 1,
-      borderRadius: 14,
+      borderRadius: radii.control,
       borderCurve: 'continuous',
-      minHeight: 52,
-      paddingHorizontal: 16,
-      paddingVertical: 14,
+      minHeight: 50,
+      paddingHorizontal: 14,
+      paddingVertical: 13,
     },
   })
 }

@@ -16,8 +16,8 @@ export const editionCopy = {
   clear: '清空最近记录',
   confirm: '清空最近浏览和收听记录？已收藏的内容会保留。',
   cleared: '已清空最近记录',
-  session: '仅保留本次打开期间的记录。',
-  local: '最近记录仅在本次运行期间保留，收藏保存在本机。',
+  recentHint: ['打开壁纸预览或文章后，会显示在这里。', '实际播放过的曲目会显示在这里。'],
+  local: '浏览和收听记录各保留最近 30 条，仅存本机。清空不会影响收藏和当前播放。',
   large: '放大文章正文',
   prefs: '阅读与记录',
   vol: (i: number, n: number) =>

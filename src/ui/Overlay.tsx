@@ -1,52 +1,45 @@
-/**
- * 全局自定义轻量反馈（Toast）与底部确认弹框（SheetDialog）系统
- *
- * 替代生硬的原生 Alert.alert 与零散内联文字气泡：
- * - Toast：悬浮于底栏/迷你播放条之上的品牌深松绿浮层，支持 success / info / error / undo 四种语义，
- *   撤销态附带 UI 线程平滑倒计时进度细线，并同步向读屏播报；
- * - SheetDialog：底部弹簧滑出的自定义编辑部操作面板，支持遮罩点击取消、Android 物理返回键取消、
- *   高危红陶色主操作按钮与触感反馈。
- */
+/** 全局反馈层。Toast 只播报状态，需用户决策的操作由页面或底部确认框承接。 */
 import { useEffect, useSyncExternalStore } from 'react'
 import {
   AccessibilityInfo,
   BackHandler,
   ScrollView,
   Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native'
 import Animated, {
-  Easing,
+  FadeIn,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated'
+import { FullWindowOverlay } from 'react-native-screens'
 import { usePathname } from 'expo-router'
 import { usePane } from './Window'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Check, Close, Retry } from './icons'
-import { useFloatingClearance } from './Glass'
+import { Check, Info, Warning } from './icons'
 import { notifyError, notifySuccess, tapLight, tapMedium } from './haptics'
 import { SpringPressable } from './Motion'
-import { useTheme } from './theme'
+import { radii, useTheme } from './theme'
 import { w } from './words'
 
-export type ToastTone = 'success' | 'info' | 'error' | 'undo'
+/** 提示语义同时决定图标与触感。 */
+export type ToastTone = 'success' | 'info' | 'error'
 
+/** 仅展示单段文本，时长按毫秒计。 */
 export type ToastOptions = {
   title: string
-  subtitle?: string
   tone?: ToastTone
-  actionLabel?: string
-  onAction?: () => void
   duration?: number
 }
 
+/** 需要明确确认或取消的操作参数。 */
 export type DialogOptions = {
   title: string
   message?: string
@@ -78,16 +71,14 @@ function emitDialog() {
 
 /** 全局 Toast 控制器，可在任意页面或平台回调中直接触发 */
 export const toast = {
+  /** 新提示替换旧提示，过期回调只能关闭自己。 */
   show(options: ToastOptions) {
     clearTimeout(toastTimer)
-    const duration =
-      options.duration ?? (options.tone === 'undo' ? 5000 : 2400)
+    const duration = options.duration ?? 2200
     const id = ++sequence
     toastState = { ...options, duration, id }
     emitToast()
-    AccessibilityInfo.announceForAccessibility(
-      options.subtitle ? `${options.title}，${options.subtitle}` : options.title,
-    )
+    AccessibilityInfo.announceForAccessibility(options.title)
     if (options.tone === 'success') notifySuccess()
     else if (options.tone === 'error') notifyError()
     else tapLight()
@@ -98,6 +89,7 @@ export const toast = {
       }
     }, duration)
   },
+  /** 页面主动结束当前提示时一并释放计时器。 */
   dismiss() {
     clearTimeout(toastTimer)
     if (toastState) {
@@ -141,189 +133,61 @@ function subscribeDialog(fn: () => void) {
   }
 }
 
+const toastIcons = { success: Check, info: Info, error: Warning } satisfies Record<ToastTone, typeof Check>
+
+/** 外层限制安全区，图标保持原尺寸，文本用剩余空间自然换行。 */
 function ToastView({ item }: { item: NonNullable<ToastState> }) {
   const route = usePathname()
   const modal = route.startsWith('/photo/') || route === '/player' || route === '/queue'
   const pane = usePane(modal)
   const insets = useSafeAreaInsets()
-  const dock = useFloatingClearance(true)
-  const floatingBottom = modal ? insets.bottom + 16 : dock
-  const translateY = useSharedValue(26)
-  const opacity = useSharedValue(0)
-  const scale = useSharedValue(0.96)
-  const progress = useSharedValue(1)
-
-  useEffect(() => {
-    translateY.set(
-      withSpring(0, {
-        duration: 280,
-        dampingRatio: 0.86,
-        reduceMotion: ReduceMotion.System,
-      }),
-    )
-    scale.set(
-      withSpring(1, {
-        duration: 280,
-        dampingRatio: 0.88,
-        reduceMotion: ReduceMotion.System,
-      }),
-    )
-    opacity.set(withTiming(1, { duration: 180 }))
-    if (item.duration) {
-      progress.set(1)
-      progress.set(
-        withTiming(0, { duration: item.duration, easing: Easing.linear }),
-      )
-    }
-  }, [item.id, item.duration, translateY, opacity, scale, progress])
-
-  const cardStyle = useAnimatedStyle(() => ({
-    opacity: opacity.get(),
-    transform: [{ translateY: translateY.get() }, { scale: scale.get() }],
-  }))
-
-  const barStyle = useAnimatedStyle(() => ({
-    transform: [{ scaleX: progress.get() }],
-  }))
-
-  const isError = item.tone === 'error'
-  const isSuccess = item.tone === 'success'
-  const isUndo = item.tone === 'undo'
+  const tone = item.tone ?? 'info'
+  const StatusIcon = toastIcons[tone]
 
   return (
     <View
-      pointerEvents="box-none"
+      pointerEvents="none"
       style={[
         StyleSheet.absoluteFill,
+        pane.frame,
         {
-          justifyContent: 'flex-end',
+          justifyContent: 'center',
           alignItems: 'center',
-          paddingLeft: pane.left + insets.left + 18,
-          paddingRight: insets.right + 18,
-          paddingBottom: floatingBottom,
-          zIndex: 40,
+          paddingLeft: insets.left + 24,
+          paddingRight: insets.right + 24,
+          zIndex: 999,
+          elevation: 999,
         },
       ]}
     >
       <Animated.View
-        accessibilityLiveRegion="polite"
-        style={[
-          {
-            width: '100%',
-            maxWidth: 440,
-            backgroundColor: isError ? '#3A1912' : '#171F2A',
-            borderRadius: 16,
-            borderCurve: 'continuous',
-            overflow: 'hidden',
-            borderWidth: 1,
-            borderColor: isError
-              ? 'rgba(229, 115, 86, 0.32)'
-              : 'rgba(255, 153, 101, 0.16)',
-            boxShadow: '0 10px 28px rgba(7, 22, 17, 0.28)',
-          },
-          cardStyle,
-        ]}
+        entering={FadeIn.duration(150).reduceMotion(ReduceMotion.System)}
+        style={{
+          maxWidth: Math.min(300, Math.max(0, pane.usable - 48)),
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 8,
+          paddingHorizontal: 16,
+          paddingVertical: 11,
+          backgroundColor: tone === 'error' ? '#3A1912' : '#161C26',
+          borderRadius: 16,
+          borderCurve: 'continuous',
+          elevation: 24,
+          boxShadow: '0 6px 18px rgba(7, 16, 26, 0.22)',
+        }}
       >
-        <View
+        <StatusIcon size={16} color={tone === 'info' ? '#FCFAF5' : '#FFAA82'} />
+        <Text
           style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
-            paddingHorizontal: 16,
-            paddingVertical: 14,
+            flexShrink: 1,
+            color: '#FCFAF5',
+            fontSize: 14,
+            lineHeight: 20,
+            fontWeight: '600',
           }}
         >
-          <View
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 14,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: isError
-                ? 'rgba(229, 115, 86, 0.22)'
-                : 'rgba(255, 153, 101, 0.18)',
-            }}
-          >
-            {isError ? (
-              <Close size={15} color="#FF9B82" />
-            ) : isUndo ? (
-              <Retry size={15} color="#FF9965" />
-            ) : (
-              <Check size={16} color={isSuccess ? '#FF9965' : '#FCFAF5'} />
-            )}
-          </View>
-          <Pressable
-            onPress={() => toast.dismiss()}
-            style={{ flex: 1, gap: 2 }}
-          >
-            <Text
-              numberOfLines={2}
-              style={{
-                color: '#FCFAF5',
-                fontSize: 15,
-                lineHeight: 21,
-                fontWeight: '600',
-              }}
-            >
-              {item.title}
-            </Text>
-            {item.subtitle ? (
-              <Text
-                numberOfLines={2}
-                style={{
-                  color: 'rgba(252, 250, 245, 0.72)',
-                  fontSize: 13,
-                  lineHeight: 18,
-                }}
-              >
-                {item.subtitle}
-              </Text>
-            ) : null}
-          </Pressable>
-          {item.actionLabel && item.onAction ? (
-            <SpringPressable
-              label={item.actionLabel}
-              haptic
-              onPress={() => {
-                const fn = item.onAction
-                toast.dismiss()
-                fn?.()
-              }}
-              style={{
-                minHeight: 36,
-                paddingHorizontal: 14,
-                borderRadius: 999,
-                backgroundColor: '#FF9965',
-                justifyContent: 'center',
-                alignItems: 'center',
-              }}
-            >
-              <Text
-                style={{
-                  color: '#171F2A',
-                  fontSize: 14,
-                  fontWeight: '700',
-                }}
-              >
-                {item.actionLabel}
-              </Text>
-            </SpringPressable>
-          ) : null}
-        </View>
-        {isUndo ? (
-          <Animated.View
-            style={[
-              {
-                height: 2.5,
-                width: '100%',
-                backgroundColor: '#FF9965',
-                transformOrigin: 'left',
-              },
-              barStyle,
-            ]}
-          />
-        ) : null}
+          {item.title}
+        </Text>
       </Animated.View>
     </View>
   )
@@ -366,7 +230,7 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
       accessibilityViewIsModal
       style={[
         StyleSheet.absoluteFill,
-        { justifyContent: 'flex-end', zIndex: 50 },
+        { justifyContent: 'flex-end', zIndex: 1000, elevation: 1000 },
       ]}
     >
       <Animated.View
@@ -392,8 +256,8 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
             maxWidth: 480,
             alignSelf: 'center',
             backgroundColor: colors.sheet,
-            borderTopLeftRadius: 24,
-            borderTopRightRadius: 24,
+            borderTopLeftRadius: radii.sheet,
+            borderTopRightRadius: radii.sheet,
             borderCurve: 'continuous',
             borderTopWidth: isDark ? StyleSheet.hairlineWidth : 0,
             borderColor: colors.line,
@@ -449,8 +313,8 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
               dialog.close(true)
             }}
             style={{
-              minHeight: 52,
-              borderRadius: 14,
+              minHeight: 50,
+              borderRadius: radii.control,
               borderCurve: 'continuous',
               backgroundColor: item.destructive ? colors.red : colors.green,
               alignItems: 'center',
@@ -476,7 +340,7 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
             }}
             style={{
               minHeight: 50,
-              borderRadius: 14,
+              borderRadius: radii.control,
               borderCurve: 'continuous',
               backgroundColor: colors.sheetButton,
               alignItems: 'center',
@@ -511,10 +375,17 @@ export function OverlayHost() {
     () => null,
   )
 
-  return (
+  if (!currentToast && !currentDialog) return null
+  const content = (
     <>
       {currentToast ? <ToastView key={currentToast.id} item={currentToast} /> : null}
       {currentDialog ? <SheetDialogView key={currentDialog.id} item={currentDialog} /> : null}
     </>
   )
+  // iOS 原生模态位于根导航视图之外，单靠 zIndex 无法覆盖全屏预览。
+  return Platform.OS === 'ios' ? (
+    <FullWindowOverlay unstable_accessibilityContainerViewIsModal={Boolean(currentDialog)}>
+      {content}
+    </FullWindowOverlay>
+  ) : content
 }

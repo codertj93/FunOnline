@@ -33,6 +33,8 @@ test('M2 · one shared Mini, queue and track markers are distinct', () => {
   assert.equal(code.match(/<Mini\s*\/>/g)?.length, 1)
   assert.doesNotMatch(read('src/features/Section.tsx'), /<Mini/)
   assert.doesNotMatch(read('src/features/music/index.tsx'), /<QueueIcon size=/)
+  assert.doesNotMatch(read('src/features/music/MiniPlayer.tsx'), /<QueueIcon size=/)
+  assert.doesNotMatch(read('src/features/music/PlayerScreen.tsx'), /<QueueIcon size=/)
 })
 test('T11 · selected tabs and favorites use filled artwork, not tint alone', () => {
   for (const name of [
@@ -61,11 +63,26 @@ test('T11 · channels, library and queue have separate pictograms', () => {
 })
 
 test('M2 T11 · 播放器队列在固定顶栏，切换模式留在播放控制区', () => {
-  const player = read('src/features/music/index.tsx').split('export function Player()')[1]
+  const player = read('src/features/music/PlayerScreen.tsx').split('export function Player()')[1]
   const [header, controls] = player.split('<ScrollView')
   assert.match(header, /icon=\{ChevronDown\}[\s\S]*icon=\{QueueIcon\}/)
   assert.match(header, /label=\{copy.queue\}/)
   assert.match(header, /pathname: '\/queue', params: \{ dark: '1' \}/)
   assert.doesNotMatch(controls, /QueueIcon|['"]\/queue['"]/)
   assert.match(controls, /<Toggle large \/>[\s\S]*chooseMode/)
+})
+
+test('T11 · Toast 只显示状态图标和单段可换行文本，触控穿透', () => {
+  const overlay = read('src/ui/Overlay.tsx')
+  const toastView = overlay.slice(overlay.indexOf('function ToastView('), overlay.indexOf('function SheetDialogView('))
+  assert.match(toastView, /pointerEvents="none"/)
+  assert.equal(toastView.match(/<Text\b/g)?.length, 1)
+  assert.doesNotMatch(toastView, /Pressable|onPress|progress|numberOfLines|\b(?:minWidth|width|height):/)
+  assert.doesNotMatch(overlay, /actionLabel|onAction|subtitle/)
+})
+
+test('P1 · 收藏页独立提供撤销，按原条目恢复收藏顺序', () => {
+  const page = read('src/features/library/Favorites.tsx')
+  assert.match(page, /label=\{w.undo\}/)
+  assert.match(page, /favorite\(removed, true\)/)
 })

@@ -44,6 +44,10 @@ function icon(name: IconName) {
 export type AppIcon = ReturnType<typeof icon>
 export const ArrowRight = icon('ArrowRight')
 export const Check = icon('Check')
+/** 提醒与成功状态分开，避免把限制条件误读为操作成功。 */
+export const Info = icon('Info')
+/** 错误使用感叹号，避免叉号被误认成关闭按钮。 */
+export const Warning = icon('Warning')
 export const ChevronDown = icon('ChevronDown')
 export const ChevronLeft = icon('ChevronLeft')
 export const ChevronRight = icon('ChevronRight')
@@ -81,6 +85,7 @@ export const MusicNotes = icon('MusicNotes')
 export const ChannelList = icon('List')
 export const Plus = icon('Plus')
 export const Edit = icon('Edit')
-export const Upload = icon('Upload')
+export const Import = icon('Import')
+export const FolderPlus = icon('FolderPlus')
 export const SunMoon = icon('SunMoon')
 export const Camera = icon('Camera')

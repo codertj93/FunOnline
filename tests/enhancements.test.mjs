@@ -52,11 +52,29 @@ const adapters = {
 globalThis.enhanceMocks = adapters
 registerHooks({
   resolve(name, context, next) {
+    if (['@/data/visits', '@/data/rss', '@/data/rules'].includes(name)) {
+      return { shortCircuit: true, url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href }
+    }
     if (name === '@/platform/diagnostics') {
       return {
         shortCircuit: true,
         url: new URL('../src/platform/diagnostics.ts', import.meta.url).href,
       }
+    }
+    if (name === '@/data/http') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/data/http.ts', import.meta.url).href,
+      }
+    }
+    if (name === '@/data/storage') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/data/storage.ts', import.meta.url).href,
+      }
+    }
+    if (name === './library' && context.parentURL?.endsWith('/storage.ts')) {
+      name = '@/data/library'
     }
     if (Object.hasOwn(adapters, name)) {
       const mod = adapters[name]
@@ -77,6 +95,7 @@ registerHooks({
 })
 
 const theme = await import('../src/ui/theme.ts')
+const storage = await import('../src/data/storage.ts')
 const localTracks = await import('../src/data/localTracks.ts')
 const notes = await import('../src/data/notes.ts')
 const updateCheck = await import('../src/platform/updateCheck.ts')
@@ -350,4 +369,44 @@ test('封面资源回落：本地曲目内嵌封面与随笔本机图片封面�
   assert.deepEqual(notes.noteCoverSource(saved), { uri: 'file:///docs/funonline-note-covers/c1.jpg' })
   assert.equal(notes.noteCoverSource({ pic: 3 }), 13)
   notes.deleteLocalNote(saved.id)
+})
+
+test('偏好存储工具：readJsonPref / writeJsonPref 正确读写、缺省回退与坏 JSON 容错', () => {
+  const fallback = { mood: 'all', count: 0 }
+  const parseObj = (raw) => {
+    if (!raw) return fallback
+    try {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && 'mood' in parsed) return parsed
+      return fallback
+    } catch {
+      return fallback
+    }
+  }
+  assert.deepEqual(storage.readJsonPref('test_missing_key', parseObj), fallback)
+
+  assert.equal(storage.writeJsonPref('test_pref_key', { mood: 'city', count: 5 }), true)
+  assert.deepEqual(storage.readJsonPref('test_pref_key', parseObj), { mood: 'city', count: 5 })
+
+  prefStore.set('test_broken_json', '{not-valid-json')
+  assert.deepEqual(storage.readJsonPref('test_broken_json', parseObj), fallback)
+})
+
+test('M2 · 换批后从足迹找回曲目，清空足迹不影响当前队列，退出队列后释放', async () => {
+  const history = await import('../src/data/visits.ts')
+  const track = {
+    id: 'live_audius_sample', audiusId: 'sample', title: '示例', artist: '作者',
+    isRemote: true, sourceName: 'Audius', license: '署名', seconds: 80, pic: 1,
+    streamUrl: 'https://example.invalid/temporary',
+  }
+  localTracks.setRemoteTracks([track])
+  assert.equal(history.recordListen(track), true)
+  localTracks.setRemoteTracks([])
+  assert.equal(localTracks.findTrack(track.id)?.title, track.title)
+  assert.doesNotMatch(prefStore.get('recentHistory'), /temporary|streamUrl/)
+  localTracks.retainQueue([track.id])
+  assert.equal(history.clearRecentHistory(), true)
+  assert.equal(localTracks.findTrack(track.id)?.id, track.id)
+  localTracks.retainQueue([])
+  assert.equal(localTracks.findTrack(track.id), undefined)
 })

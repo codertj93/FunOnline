@@ -1,5 +1,5 @@
 /** N1 · 文章、图片与伴读。主题、字号和阅读位置独立于路由，浏览其他浮层不重建正文。 */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Linking,
   StyleSheet,
@@ -18,10 +18,17 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
-import { router, Stack, useLocalSearchParams } from 'expo-router'
+import { router, Stack, useLocalSearchParams, usePathname } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import Svg, { Path } from 'react-native-svg'
-import { art, articles, photos } from '@/data/catalog'
+import { articles } from '@/data/catalog'
+import {
+  articleCoverSource,
+  useLiveArticles,
+  useLiveEditions,
+  useLivePhotos,
+} from '@/data/live'
+import type { CatalogArticle } from '@/data/liveSources'
 import {
   deleteLocalNote,
   noteCoverSource,
@@ -30,11 +37,11 @@ import {
 } from '@/data/notes'
 import { deleteNoteCoverFile } from '@/platform/pickCoverImage'
 import { editionCopy } from '../editionCopy'
-import { editions, editionTracks } from '@/data/editions'
 import { markRead } from '@/data/library'
 import { recordVisit } from '@/data/visits'
 import { allowedURL } from '@/data/rules'
-import { Icon, Tap, Picture, c, s, useTheme } from '@/ui'
+import { useSession } from '@/platform/player'
+import { Icon, Tap, Picture, c, radii, s, useTheme } from '@/ui'
 import {
   ChevronLeft,
   ArrowRight,
@@ -48,7 +55,6 @@ import { usePane } from '@/ui/Window'
 import { dialog, toast } from '@/ui/Overlay'
 import { w } from '@/ui/words'
 import { usePhotoOrigin } from '../photoOrigin'
-import { useScenario } from '../Scenarios'
 import { back, Like, Gone } from '../library/shared'
 import { copy } from './copy'
 import { readingList, sectionNumber } from './model'
@@ -56,10 +62,9 @@ import { useReaderSettings } from './preferences'
 import { ReaderTools, papers } from './ReaderTools'
 import { ReaderDock, SuggestedSong } from './ReaderDock'
 
-const numbered = readingList(articles, 0)
 const photographed = new Set(readingList(articles, 1).map((a) => a.id))
 
-/** 旧收藏与深链只传稿件 ID，直接阅读默认走完整精选列表。 */
+/** 旧收藏与深链只传稿件 ID，直接阅读默认走完整精选列表（兼容实时文章、收藏快照与个人随笔）。 */
 export function Article() {
   const { id, channel, segment } = useLocalSearchParams<{
     id: string
@@ -68,21 +73,50 @@ export function Article() {
   }>()
   const filter = sectionNumber(channel, w.channels.length)
   const chosen = sectionNumber(segment, copy.sections.length)
-  const mode = useScenario()
-  const withdrawn = mode === 'withdrawn' ? articles[0].id : undefined
   const localNotes = useLocalNotes()
-  const items = useMemo<(typeof articles[number] | LocalNote)[]>(
+  const allArticles = useLiveArticles(true)
+  const allPhotos = useLivePhotos(true)
+  const { editions: curatedEditions, editionTrackIds } = useLiveEditions()
+  const numbered = useMemo(() => readingList(allArticles, 0), [allArticles])
+  const items = useMemo<(CatalogArticle | LocalNote)[]>(
     () =>
       chosen === 3 || localNotes.some((n) => n.id === id)
         ? localNotes
         : readingList(
-            articles,
+            allArticles,
             chosen,
             filter ? w.channels[filter] : undefined,
-            withdrawn,
           ),
-    [chosen, filter, withdrawn, localNotes, id],
+    [allArticles, chosen, filter, localNotes, id],
   )
+  // 音频活跃态与当前阅读路径锁存：进入或切入任意文章子页时若无音乐在播则绝不展示底部播放栏；
+  // 仅当正在播放/加载（或停留在当前页主动听歌后暂停）时展示自适应毛玻璃伴读栏，离页或关闭即自动隐藏。
+  const pathname = usePathname()
+  const isArticleFocused = /(?:^|\/)(?:article|story)\//.test(pathname)
+  const sessionDismissed = useSession((st) => st.dismissed || st.ids.length === 0)
+  const audioActive = useSession(
+    (st) => !st.dismissed && st.ids.length > 0 && (st.playing || st.loading),
+  )
+  const [latchVisit, setLatchVisit] = useState<{ path: string; on: boolean }>({
+    path: pathname,
+    on: audioActive,
+  })
+  useEffect(
+    () =>
+      useSession.subscribe((st) => {
+        const running =
+          !st.dismissed && st.ids.length > 0 && (st.playing || st.loading)
+        if (running && isArticleFocused) {
+          setLatchVisit({ path: pathname, on: true })
+        } else if (st.dismissed || st.ids.length === 0) {
+          setLatchVisit({ path: pathname, on: false })
+        }
+      }),
+    [isArticleFocused, pathname],
+  )
+  const dockLatched = latchVisit.path === pathname && latchVisit.on
+  const showDock =
+    isArticleFocused && !sessionDismissed && (audioActive || dockLatched)
   // 撤稿或恢复会改变列表下标。按标识保留正在阅读的文章，路由参数切换时同步目标文章。
   const [selection, setSelection] = useState({ routeId: id, currentId: id })
   const selectedId = selection.routeId === id ? selection.currentId : id
@@ -101,17 +135,20 @@ export function Article() {
     () => new Map(),
   )
   const [startY, setStartY] = useState(0)
+  const initialContentOffset = useMemo(() => ({ x: 0, y: startY }), [startY])
   const entry = items[index]
   const offsetX = useSharedValue(0)
   const scrollY = useSharedValue(0)
   const contentHeight = useSharedValue(0)
   const viewportHeight = useSharedValue(0)
   const reduced = useReducedMotion()
+  // 静默换批可能替换同一篇正文的对象，不应把仍在栈内的旧页面重新置顶。
+  const recorded = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (entry) {
-      markRead(entry.id)
-      recordVisit('article', entry.id)
-    }
+    if (!entry || recorded.current === entry.id) return
+    recorded.current = entry.id
+    markRead(entry.id)
+    recordVisit('article', entry.id, 'isLocal' in entry ? undefined : entry)
   }, [entry])
 
   const turn = useCallback(
@@ -181,21 +218,40 @@ export function Article() {
 
   if (!entry) return <Gone />
   const isLocal = 'isLocal' in entry && entry.isLocal
-  const edition = isLocal ? undefined : editions.find((e) => e.article === entry.id)
+  const edition = isLocal
+    ? undefined
+    : curatedEditions.find((e) => e.article === entry.id)
   const number = isLocal
     ? index + 1
-    : numbered.findIndex((a) => a.id === entry.id) + 1
-  const photo = photos.find((p) => p.pic === entry.pic)
+    : Math.max(1, numbered.findIndex((a) => a.id === entry.id) + 1)
+  const isLiveArticle = !isLocal && 'isLive' in entry && Boolean(entry.isLive)
+  const photo = edition
+    ? allPhotos.find((p) => p.id === edition.photo)
+    : isLiveArticle
+      ? undefined
+      : allPhotos.find((p) => !p.isLive && p.pic === entry.pic)
+  const hasRemoteImage = !isLocal && 'imageUrl' in entry && Boolean(entry.imageUrl)
   const seedId =
     edition?.track ?? (entry.id === 'sound' ? 'saturn-1' : 'morning-light')
-  const showAudio = editionTracks.includes(seedId)
+  const showAudio = editionTrackIds.includes(seedId)
   const url = 'url' in entry ? entry.url : null
   const safeURL = url && allowedURL(url) ? url : null
   const mark = isLocal
     ? entry.channel
-    : photographed.has(entry.id)
-      ? copy.photography
-      : copy.essay
+    : 'sourceName' in entry && entry.sourceName
+      ? entry.sourceName
+      : photographed.has(entry.id)
+        ? copy.photography
+        : copy.essay
+  const sourceCaption = isLocal
+    ? copy.noteSource
+    : 'credit' in entry && entry.credit
+      ? entry.credit
+      : 'sourceName' in entry && entry.sourceName
+        ? entry.sourceName
+        : w.source
+  const licenseCaption =
+    !isLocal && 'license' in entry && entry.license ? entry.license : null
   const horizontal = width < 360 ? 17 : 24
   const bottom = Math.max(12, insets.bottom)
   async function handleDeleteNote() {
@@ -285,7 +341,7 @@ export function Article() {
       />
       <Animated.ScrollView
         key={entry.id}
-        contentOffset={{ x: 0, y: startY }}
+        contentOffset={initialContentOffset}
         onLayout={(e) => viewportHeight.set(e.nativeEvent.layout.height)}
         onContentSizeChange={(_, height) => contentHeight.set(height)}
         onScroll={onScroll}
@@ -294,7 +350,7 @@ export function Article() {
         scrollEventThrottle={16}
         contentContainerStyle={{
           paddingHorizontal: horizontal,
-          paddingBottom: bottom + (showAudio ? dockHeight + 28 : 20),
+          paddingBottom: bottom + (showDock ? dockHeight + 28 : 24),
         }}
         showsVerticalScrollIndicator={false}
       >
@@ -329,13 +385,22 @@ export function Article() {
                 ? entry.title.replace('，', '，\n')
                 : entry.title}
             </Text>
-            {entry.body && (isLocal && entry.coverUri ? true : Boolean(photo)) ? (
+            {entry.body &&
+            (isLocal && entry.coverUri ? true : hasRemoteImage || Boolean(photo)) ? (
               isLocal && entry.coverUri ? (
                 <Picture
                   src={noteCoverSource(entry)}
                   ratio={1.49}
-                  radius={5}
+                  radius={radii.media}
                   priority="high"
+                />
+              ) : hasRemoteImage ? (
+                <Picture
+                  src={articleCoverSource(entry)}
+                  ratio={1.49}
+                  radius={radii.media}
+                  priority="high"
+                  kind="article"
                 />
               ) : photo ? (
                 <View ref={origin.bind(photo.id)} collapsable={false}>
@@ -344,11 +409,15 @@ export function Article() {
                     onPress={() => origin.open(photo.id, [photo.id])}
                   >
                     <Picture
-                      src={art[entry.pic % art.length]}
+                      src={articleCoverSource({
+                        pic: entry.pic,
+                        imageUrl: photo.imageUrl,
+                      })}
                       ratio={1.49}
                       focusY={entry.pic === 7 ? 76 : 50}
-                      radius={5}
+                      radius={radii.media}
                       priority="high"
+                      kind="article"
                     />
                   </Tap>
                   <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -367,15 +436,19 @@ export function Article() {
             >
               {entry.body && isLocal && entry.coverUri
                 ? copy.figure(number, copy.customCoverBadge) + '　·　'
-                : photo && entry.body
+                : photo && entry.body && !hasRemoteImage
                   ? copy.figure(
                       number,
                       edition
-                        ? editionCopy.covers[editions.indexOf(edition)]
+                        ? edition.coverTitle ||
+                            editionCopy.covers[
+                              curatedEditions.indexOf(edition) %
+                                editionCopy.covers.length
+                            ]
                         : photo.title,
                     ) + '　·　'
                   : ''}
-              {isLocal ? copy.noteSource : w.source}　·　{entry.date}
+              {sourceCaption}　·　{entry.date}
             </Text>
             <Text
               selectable
@@ -388,6 +461,16 @@ export function Article() {
             >
               {entry.body || w.noSummary}
             </Text>
+            {licenseCaption ? (
+              <Text
+                style={[
+                  s.caption,
+                  { color: muted, marginTop: 14, fontSize: 12 },
+                ]}
+              >
+                {licenseCaption}
+              </Text>
+            ) : null}
             {safeURL && (
               <Tap
                 label={w.open}
@@ -402,7 +485,16 @@ export function Article() {
                 <Text style={[s.label, { color: accent }]}>{w.open}</Text>
               </Tap>
             )}
-            {showAudio && <SuggestedSong seedId={seedId} ink={ink} />}
+            {showAudio && (
+              <SuggestedSong
+                seedId={seedId}
+                queue={editionTrackIds}
+                ink={ink}
+                muted={muted}
+                accent={accent}
+                dark={dark}
+              />
+            )}
             <View
               style={{
                 marginTop: 28,
@@ -447,7 +539,7 @@ export function Article() {
           </Animated.View>
         </GestureDetector>
       </Animated.ScrollView>
-      {showAudio && (
+      {showDock && (
         <View
           pointerEvents="box-none"
           onLayout={(e) => setDockHeight(e.nativeEvent.layout.height)}
@@ -458,7 +550,7 @@ export function Article() {
             right: width < 351 ? 8 : 16,
           }}
         >
-          <ReaderDock seedId={seedId} dark={dark} />
+          <ReaderDock seedId={seedId} queue={editionTrackIds} dark={dark} />
         </View>
       )}
       {showTools && <ReaderTools close={() => setShowTools(false)} />}

@@ -1,5 +1,5 @@
 /** 内测诊断只在进程内聚合固定事件，禁止存储异常原文、用户输入或媒体地址。 */
-const codes = ['audioSnapshot', 'audioSession', 'audioRelease', 'haptic', 'transparency', 'contrast', 'photoWrite', 'photoCleanup'] as const
+const codes = ['recentHistory', 'audioSnapshot', 'audioSession', 'audioRelease', 'haptic', 'transparency', 'contrast', 'photoWrite', 'photoCleanup'] as const
 type Code = typeof codes[number]
 const counts = new Map<Code, number>()
 
