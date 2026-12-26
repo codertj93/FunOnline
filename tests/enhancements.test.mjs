@@ -27,6 +27,7 @@ const adapters = {
     },
   },
   '@/data/catalog': {
+    art: [10, 11, 12, 13, 14, 15],
     tracks: [{ id: 't1', title: '内置示例', artist: '画报', pic: 0, seconds: 60, file: 1 }],
   },
   '@/data/library': {
@@ -79,6 +80,7 @@ const theme = await import('../src/ui/theme.ts')
 const localTracks = await import('../src/data/localTracks.ts')
 const notes = await import('../src/data/notes.ts')
 const updateCheck = await import('../src/platform/updateCheck.ts')
+const audioMeta = await import('../src/platform/audioMetadata.ts')
 
 test('主题模式：非法值回退 system，三态解析准确跟随浅色/夜间/系统', () => {
   assert.equal(theme.parseThemeMode('"dark"'), 'dark')
@@ -212,4 +214,140 @@ test('Android 打包精简插件：幂等覆写原生库压缩与资源裁剪属
   assert.equal(map['android.enableShrinkResourcesInReleaseBuilds'], 'true')
   assert.equal(map['expo.gif.enabled'], 'false')
   assert.equal(map['expo.webp.enabled'], 'false')
+})
+
+test('音频元数据解析：MP3 ID3v2.3/v2.4 内嵌封面（JPEG/PNG）与中文标题歌手提取', () => {
+  const utf8 = (s) => Buffer.from(s, 'utf8')
+  const fakeJpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])
+  const u32be = (n) => Uint8Array.from([(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff])
+  const syncsafe = (n) =>
+    Uint8Array.from([(n >>> 21) & 0x7f, (n >>> 14) & 0x7f, (n >>> 7) & 0x7f, n & 0x7f])
+
+  const makeFrame = (id, payload) => Buffer.concat([Buffer.from(id, 'ascii'), u32be(payload.length), Buffer.from([0, 0]), Buffer.from(payload)])
+  const tit2 = makeFrame('TIT2', Buffer.concat([Buffer.from([3]), utf8('夜曲')]))
+  const tpe1 = makeFrame('TPE1', Buffer.concat([Buffer.from([3]), utf8('周杰伦')]))
+  const apic = makeFrame(
+    'APIC',
+    Buffer.concat([
+      Buffer.from([3]), // UTF-8
+      Buffer.from('image/jpeg\0', 'ascii'),
+      Buffer.from([3]), // Front Cover
+      Buffer.from('cover\0', 'utf8'),
+      Buffer.from(fakeJpeg),
+    ]),
+  )
+  const body = Buffer.concat([tit2, tpe1, apic])
+  const mp3 = new Uint8Array(Buffer.concat([Buffer.from('ID3'), Buffer.from([3, 0, 0]), syncsafe(body.length), body]))
+
+  const parsed = audioMeta.parseAudioMetadataFromBytes(mp3)
+  assert.equal(parsed.title, '夜曲')
+  assert.equal(parsed.artist, '周杰伦')
+  assert.equal(parsed.coverExt, 'jpg')
+  assert.deepEqual(parsed.coverBytes, fakeJpeg)
+})
+
+test('音频元数据解析：M4A covr/©nam/©ART 与 FLAC PICTURE/VORBIS_COMMENT 提取', () => {
+  const fakePng = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+  const u32be = (n) => Buffer.from([(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff])
+  const box = (name, content) => Buffer.concat([u32be(8 + content.length), Buffer.from(name, 'latin1'), content])
+  const dataAtom = (payload) => box('data', Buffer.concat([Buffer.alloc(8), Buffer.from(payload)]))
+
+  const ilst = box(
+    'ilst',
+    Buffer.concat([
+      box('\u00a9nam', dataAtom(Buffer.from('海风', 'utf8'))),
+      box('\u00a9ART', dataAtom(Buffer.from('画报原声', 'utf8'))),
+      box('covr', dataAtom(fakePng)),
+    ]),
+  )
+  const meta = box('meta', Buffer.concat([Buffer.alloc(4), ilst]))
+  const moov = box('moov', box('udta', meta))
+  const ftyp = box('ftyp', Buffer.from('M4A \0\0\0\0', 'ascii'))
+  const m4a = new Uint8Array(Buffer.concat([ftyp, moov]))
+
+  const m4aRes = audioMeta.parseAudioMetadataFromBytes(m4a)
+  assert.equal(m4aRes.title, '海风')
+  assert.equal(m4aRes.artist, '画报原声')
+  assert.equal(m4aRes.coverExt, 'png')
+  assert.deepEqual(m4aRes.coverBytes, fakePng)
+
+  // FLAC: VORBIS_COMMENT + PICTURE
+  const u32le = (n) => Buffer.from([n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff])
+  const u24be = (n) => Buffer.from([(n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff])
+  const vcTitle = Buffer.from('TITLE=晴空', 'utf8')
+  const vcArtist = Buffer.from('ARTIST=旅人', 'utf8')
+  const vcPayload = Buffer.concat([u32le(0), u32le(2), u32le(vcTitle.length), vcTitle, u32le(vcArtist.length), vcArtist])
+  const vcBlock = Buffer.concat([Buffer.from([4]), u24be(vcPayload.length), vcPayload])
+
+  const mime = Buffer.from('image/png', 'ascii')
+  const picPayload = Buffer.concat([
+    u32be(3),
+    u32be(mime.length),
+    mime,
+    u32be(0),
+    Buffer.alloc(16),
+    u32be(fakePng.length),
+    Buffer.from(fakePng),
+  ])
+  const picBlock = Buffer.concat([Buffer.from([0x80 | 6]), u24be(picPayload.length), picPayload])
+  const flac = new Uint8Array(Buffer.concat([Buffer.from('fLaC', 'ascii'), vcBlock, picBlock]))
+
+  const flacRes = audioMeta.parseAudioMetadataFromBytes(flac)
+  assert.equal(flacRes.title, '晴空')
+  assert.equal(flacRes.artist, '旅人')
+  assert.equal(flacRes.coverExt, 'png')
+  assert.deepEqual(flacRes.coverBytes, fakePng)
+})
+
+test('封面资源回落：本地曲目内嵌封面与随笔本机图片封面优先展示，缺失回落内置画报', () => {
+  assert.deepEqual(
+    localTracks.trackCoverSource({
+      id: 'local_cov_1',
+      title: '测试',
+      artist: '歌手',
+      uri: 'file:///a.mp3',
+      pic: 1,
+      coverUri: 'file:///covers/local_cov_1.jpg',
+      seconds: 60,
+      format: 'MP3',
+      sizeBytes: 1000,
+      addedAt: 1,
+      isLocal: true,
+    }),
+    { uri: 'file:///covers/local_cov_1.jpg' },
+  )
+  assert.equal(
+    localTracks.trackCoverSource({
+      id: 'local_cov_2',
+      title: '无封面',
+      artist: '歌手',
+      uri: 'file:///b.mp3',
+      pic: 2,
+      seconds: 60,
+      format: 'MP3',
+      sizeBytes: 1000,
+      addedAt: 1,
+      isLocal: true,
+    }),
+    12,
+  )
+
+  notes.saveNoteDraft({
+    title: '带图草稿',
+    body: '内容',
+    channel: '摄影',
+    pic: 1,
+    coverUri: 'file:///docs/funonline-note-covers/c1.jpg',
+  })
+  assert.equal(notes.readNoteDraft()?.coverUri, 'file:///docs/funonline-note-covers/c1.jpg')
+  const saved = notes.saveLocalNote({
+    title: '带图随笔',
+    body: '本机相册封面测试',
+    channel: '摄影',
+    pic: 1,
+    coverUri: 'file:///docs/funonline-note-covers/c1.jpg',
+  })
+  assert.deepEqual(notes.noteCoverSource(saved), { uri: 'file:///docs/funonline-note-covers/c1.jpg' })
+  assert.equal(notes.noteCoverSource({ pic: 3 }), 13)
+  notes.deleteLocalNote(saved.id)
 })

@@ -65,8 +65,8 @@
 | :--- | :--- |
 | **画报** | 横滑切换往期封面，点图进入全屏沉浸预览，点标题直达对应文章；壁纸库支持按题材筛选、排序与本地历史搜索。 |
 | **照片预览** | 横滑或点底部胶片切图，支持双击与捏合缩放；恢复原始倍率后下拉退出并精准回到来源页。 |
-| **阅读** | 支持精选、摄影、随笔与**我的随笔**四分段及频道筛选；支持新建、编辑、删除个人随笔/日记并自动缓存防丢草稿（纯本机 SQLite 持久化）；正文可调字号、切换纸色/夜读、底部伴听及呼出队列，撤稿内容自动从列表与翻篇顺序排除。 |
-| **乐库** | 推荐、全部曲目、**本地音乐**与最近播放共享全局唯一黑胶播放器；支持通过系统文件选择器零全局权限导入本机音频（MP3/M4A/WAV/FLAC 等）、自动解析歌手/歌名/时长并编辑重命名；支持列表循环/单曲/随机三模式、列表循环下「下一首优先播放」（5 秒内可撤销）及跨列表切队列保进度。 |
+| **阅读** | 支持精选、摄影、随笔与**我的随笔**四分段及频道筛选；支持新建、编辑、删除个人随笔/日记、从**本机相册或拍照**设置随笔配图封面并自动缓存防丢草稿（纯本机 SQLite 持久化）；正文可调字号、切换纸色/夜读、底部伴听及呼出队列，撤稿内容自动从列表与翻篇顺序排除。 |
+| **乐库** | 推荐、全部曲目、**本地音乐**与最近播放共享全局唯一黑胶播放器；支持通过系统文件选择器（多选）与 Android 文件夹批量导入本机音频（MP3/M4A/WAV/FLAC 等），**自动解析内嵌封面图与标题/歌手标签**并支持编辑重命名；支持列表循环/单曲/随机三模式、列表循环下「下一首优先播放」（5 秒内可撤销）及跨列表切队列保进度。 |
 | **我的** | 按壁纸、文章、音乐分组管理与检索本机收藏（固定顶栏与分段栏，横向丝滑切换零抖动），查看进程内最近浏览与最近收听；设置页支持**浅色 / 夜间 / 跟随系统**三态外观主题、Android 应用内检查更新、阅读偏好、图片缓存清理、异常演练与隐私说明。 |
 
 ### 产品与隐私边界
@@ -166,7 +166,7 @@ npm run android:apk:clean
 | :--- | :--- |
 | **应用框架** | Expo SDK 58（CNG 连续原生生成）· React Native 0.88.2（New Architecture / Fabric）· Expo Router 文件路由 · TypeScript Strict |
 | **视觉与动效** | 浅/深双色品牌启动页与无跳变画报帷幕（`expo-splash-screen`）· 全局浅色/夜间/跟随系统三态主题 · iOS 26 原生 Liquid Glass 折射（`expo-glass-effect` + `expo-blur`，自动守卫「降低透明度」）· Reanimated 4 · Gesture Handler 3 · 标准化通用控件库 |
-| **媒体引擎** | 根级单实例 `expo-audio` 会话引擎 + `generation` 代次防串音保护 · 零全局权限本机音频导入（`expo-document-picker`）· 本地 `file://` 音频资产解析 · 原生错误即时熔断 · `expo-image` · `expo-media-library` |
+| **媒体引擎** | 根级单实例 `expo-audio` 会话引擎 + `generation` 代次防串音保护 · 零全局权限本机音频批量导入（`expo-document-picker` + SAF 目录导入）· 纯 TS 二进制 MP3/M4A/FLAC 内嵌封面与标签解析 · 系统相册/相机随笔封面选择（`expo-image-picker`）· `expo-image` · `expo-media-library` |
 | **状态与数据** | Zustand（播放会话投影）· TanStack Query（内容目录缓存）· `expo-sqlite`（STRICT Schema、事务升级与故障降级）· OpenAPI 3.1 契约校验 |
 | **分发与隔离** | `development` / `preview` / `production` 三变体包名与 URL Scheme 隔离 · `fingerprint` 运行时版本策略 · 未授权前阻断生产构建 |
 
@@ -188,7 +188,7 @@ npm run android:apk:clean
 
 ### 提交前全量门禁
 
-合并或提交代码前执行全量检查，覆盖 TypeScript 严格检查、ESLint、104 项自动化单测、OpenAPI 契约、SQLite Schema、Expo 依赖一致性、`expo-doctor`、README 相对链接与敏感文件审计：
+合并或提交代码前执行全量检查，覆盖 TypeScript 严格检查、ESLint、107 项自动化单测、OpenAPI 契约、SQLite Schema、Expo 依赖一致性、`expo-doctor`、README 相对链接与敏感文件审计：
 
 ```sh
 bash scripts/dev/提交前全量校验.command

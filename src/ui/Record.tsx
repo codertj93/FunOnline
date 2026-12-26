@@ -6,7 +6,7 @@
  */
 import { View } from 'react-native'
 import { SvgXml } from 'react-native-svg'
-import { Picture } from './index'
+import { Picture, type MediaSource } from './index'
 
 // Original, scalable sleeve artwork. Coordinates are in the 240-unit print square.
 const skyline = [
@@ -112,7 +112,7 @@ const covers: ReadonlyMap<string, string> = new Map([
   ['tide', tide],
   ['mist', mist],
 ])
-export function Sleeve({ id, src }: { id: string; src: number }) {
+export function Sleeve({ id, src }: { id: string; src: MediaSource }) {
   const xml = covers.get(id)
   return xml ? (
     <View
@@ -130,7 +130,7 @@ export function Sleeve({ id, src }: { id: string; src: number }) {
     <Picture src={src} radius={10} />
   )
 }
-export function Record({ id, src }: { id: string; src: number }) {
+export function Record({ id, src }: { id: string; src: MediaSource }) {
   return (
     <View
       style={{
@@ -168,7 +168,7 @@ export function Record({ id, src }: { id: string; src: number }) {
  * 播放页和迷你条共用的黑胶盘面。旋转层按正方形布局，圆形裁切限制在封面内部，
  * 避免 Android 绘制阴影时裁掉外圈。小尺寸放大唱标以便辨认曲目。
  */
-export function DiscFace({ id, src, compact = false }: { id: string; src: number; compact?: boolean }) {
+export function DiscFace({ id, src, compact = false }: { id: string; src: MediaSource; compact?: boolean }) {
   return (
     <View accessible={false} style={{
       width: '100%', aspectRatio: 1, borderRadius: 999,

@@ -19,7 +19,7 @@ const config: ExpoConfig = {
   ios: { bundleIdentifier: id },
   android: {
     package: id,
-    versionCode: 3,
+    versionCode: 4,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#F8EFDF',
@@ -60,6 +60,14 @@ const config: ExpoConfig = {
       },
     ],
     [
+      'expo-image-picker',
+      {
+        photosPermission: false,
+        cameraPermission: '拍摄照片作为个人随笔的配图封面。',
+        microphonePermission: false,
+      },
+    ],
+    [
       'expo-media-library',
       {
         // 只新增照片，不需要浏览相册。
@@ -71,7 +79,7 @@ const config: ExpoConfig = {
   ],
   extra: {
     variant,
-    androidBuild: 3,
+    androidBuild: 4,
     androidDownloadUrl: 'https://www.pgyer.com/suishenhuabao',
     eas: { projectId },
   },

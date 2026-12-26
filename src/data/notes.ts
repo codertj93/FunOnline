@@ -8,6 +8,7 @@
  * 3. 纯函数 validateNote / formatNoteDate / parseNotes / parseDraft 独立导出，便于单测验证。
  */
 import { create } from 'zustand'
+import { art } from '@/data/catalog'
 import { persist, value } from '@/data/library'
 import { recordFault } from '@/platform/diagnostics'
 
@@ -20,6 +21,8 @@ export type LocalNote = {
   body: string
   channel: NoteCategory
   pic: number
+  /** 用户从本机相册或拍照设置的自定义封面图 file:// 路径 */
+  coverUri?: string
   date: string
   createdAt: number
   updatedAt: number
@@ -32,7 +35,19 @@ export type NoteDraft = {
   body: string
   channel: NoteCategory
   pic: number
+  coverUri?: string
   savedAt: number
+}
+
+/** 统一解析个人随笔或文章的封面图资源（有本机自定义封面优先展示）。 */
+export function noteCoverSource(item: {
+  pic: number
+  coverUri?: string
+}): number | { uri: string } {
+  if (item.coverUri && item.coverUri.startsWith('file://')) {
+    return { uri: item.coverUri }
+  }
+  return art[item.pic % art.length]
 }
 
 const validNoteId = (id: unknown): id is string =>
@@ -86,7 +101,14 @@ export function parseLocalNotes(raw: string | undefined): LocalNote[] {
           typeof n.updatedAt === 'number'
         )
       })
-      .map((n) => ({ ...n, isLocal: true as const }))
+      .map((n) => ({
+        ...n,
+        coverUri:
+          typeof n.coverUri === 'string' && n.coverUri.startsWith('file://')
+            ? n.coverUri
+            : undefined,
+        isLocal: true as const,
+      }))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   } catch {
     recordFault('audioSnapshot')
@@ -111,13 +133,17 @@ export function parseNoteDraft(raw: string | undefined): NoteDraft | null {
     ) {
       return null
     }
-    if (!d.title.trim() && !d.body.trim()) return null
+    if (!d.title.trim() && !d.body.trim() && !d.coverUri) return null
     return {
       id: typeof d.id === 'string' && validNoteId(d.id) ? d.id : undefined,
       title: d.title,
       body: d.body,
       channel: d.channel as NoteCategory,
       pic: d.pic,
+      coverUri:
+        typeof d.coverUri === 'string' && d.coverUri.startsWith('file://')
+          ? d.coverUri
+          : undefined,
       savedAt: d.savedAt,
     }
   } catch {
@@ -163,6 +189,7 @@ export function saveLocalNote(input: {
   body: string
   channel: NoteCategory
   pic: number
+  coverUri?: string
 }): LocalNote | null {
   const check = validateNote(input)
   if (!check.ok) return null
@@ -170,6 +197,10 @@ export function saveLocalNote(input: {
   const existing = useNotesStore.getState().notes
   const title = input.title.trim()
   const body = input.body.trim()
+  const coverUri =
+    input.coverUri && input.coverUri.startsWith('file://')
+      ? input.coverUri
+      : undefined
 
   if (input.id) {
     const idx = existing.findIndex((n) => n.id === input.id)
@@ -180,6 +211,7 @@ export function saveLocalNote(input: {
         body,
         channel: input.channel,
         pic: input.pic,
+        coverUri,
         date: formatNoteDate(now),
         updatedAt: now,
       }
@@ -196,6 +228,7 @@ export function saveLocalNote(input: {
     body,
     channel: input.channel,
     pic: input.pic,
+    coverUri,
     date: formatNoteDate(now),
     createdAt: now,
     updatedAt: now,
@@ -220,7 +253,7 @@ export function readNoteDraft(): NoteDraft | null {
 
 /** 缓存未发布草稿到本机，防止意外退出丢失编辑内容。 */
 export function saveNoteDraft(draft: Omit<NoteDraft, 'savedAt'>): void {
-  if (!draft.title.trim() && !draft.body.trim()) {
+  if (!draft.title.trim() && !draft.body.trim() && !draft.coverUri) {
     clearNoteDraft()
     return
   }

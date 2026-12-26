@@ -12,8 +12,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 import Svg, { Path } from 'react-native-svg'
-import { art } from '@/data/catalog'
-import { findTrack, useLocalTracks } from '@/data/localTracks'
+import { findTrack, trackCoverSource, useLocalTracks } from '@/data/localTracks'
 import { editionTracks } from '@/data/editions'
 import {
   current,
@@ -307,7 +306,7 @@ export function Queue() {
                     }}
                   >
                     <View style={{ width: compact ? 36 : 46 }}>
-                      <Sleeve src={art[t.pic]} id={id} />
+                      <Sleeve src={trackCoverSource(t)} id={id} />
                       {live ? (
                         <View style={styles.indicator}>
                           {playing ? (

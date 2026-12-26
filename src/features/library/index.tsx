@@ -40,8 +40,8 @@ import {
   Heart,
 } from '@/ui/icons'
 import { art, articles, photos, tracks } from '@/data/catalog'
-import { useLocalTracks } from '@/data/localTracks'
-import { useLocalNotes } from '@/data/notes'
+import { trackCoverSource, useLocalTracks } from '@/data/localTracks'
+import { noteCoverSource, useLocalNotes } from '@/data/notes'
 import {
   useLibrary,
   favorite,
@@ -183,10 +183,15 @@ export function Library() {
               style={{ width: 55 }}
             >
               {e.kind === 'tracks' ? (
-                <Sleeve id={e.id} src={art[e.item.pic % art.length]} />
+                <Sleeve
+                  id={e.id}
+                  src={trackCoverSource(
+                    e.item as Parameters<typeof trackCoverSource>[0],
+                  )}
+                />
               ) : (
                 <Picture
-                  src={art[e.item.pic % art.length]}
+                  src={noteCoverSource(e.item)}
                   ratio={0.82}
                   radius={8}
                 />
@@ -625,9 +630,14 @@ export function Favorites() {
                     style={{ width: 64 }}
                   >
                     {e.kind === 'tracks' ? (
-                      <Sleeve id={t.id} src={art[t.pic % art.length]} />
+                      <Sleeve
+                        id={t.id}
+                        src={trackCoverSource(
+                          t as Parameters<typeof trackCoverSource>[0],
+                        )}
+                      />
                     ) : (
-                      <Picture src={art[t.pic % art.length]} radius={10} />
+                      <Picture src={noteCoverSource(t)} radius={10} />
                     )}
                   </View>
                 ) : null}

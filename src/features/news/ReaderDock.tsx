@@ -1,7 +1,8 @@
 /** N1 × M2 · 伴读栏只观察当前曲目和播放状态，正文不订阅音频进度。 */
 import { router } from 'expo-router'
 import { View, Text } from 'react-native'
-import { art, tracks } from '@/data/catalog'
+import { tracks } from '@/data/catalog'
+import { trackCoverSource } from '@/data/localTracks'
 import { editionTracks } from '@/data/editions'
 import { current, play, useSession } from '@/platform/player'
 import { useScenario } from '@/features/Scenarios'
@@ -56,7 +57,7 @@ export function ReaderDock({
             borderColor: c.dark,
           }}
         >
-          <Picture src={art[track.pic]} radius={16} />
+          <Picture src={trackCoverSource(track)} radius={16} />
         </View>
         <View style={{ flex: 1 }}>
           <Text

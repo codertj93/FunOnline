@@ -10,7 +10,13 @@ import { router, useLocalSearchParams } from 'expo-router'
 import { Text, View } from 'react-native'
 import { art, articles, useCatalog } from '@/data/catalog'
 import { useLibrary } from '@/data/library'
-import { deleteLocalNote, useLocalNotes, type LocalNote } from '@/data/notes'
+import {
+  deleteLocalNote,
+  noteCoverSource,
+  useLocalNotes,
+  type LocalNote,
+} from '@/data/notes'
+import { deleteNoteCoverFile } from '@/platform/pickCoverImage'
 import { noFeed } from '@/data/scenarios'
 import {
   Badge,
@@ -83,6 +89,7 @@ export function News() {
     })
     if (!confirmed) return
     if (deleteLocalNote(note.id)) {
+      void deleteNoteCoverFile(note.coverUri)
       toast.show({ title: copy.noteDeleted, tone: 'info' })
     }
   }
@@ -148,7 +155,7 @@ export function News() {
               >
                 <View style={{ width: stacked ? '100%' : 96 }}>
                   <Picture
-                    src={art[item.pic % art.length]}
+                    src={noteCoverSource(item)}
                     ratio={stacked ? 2 : 1.15}
                     radius={8}
                   />

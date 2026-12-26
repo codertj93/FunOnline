@@ -526,6 +526,9 @@ export function Segments({
   )
 }
 
+/** 支持内置静态资源 ID 或本机持久化 file:// 图片地址。 */
+export type MediaSource = number | { uri: string }
+
 /**
  * 统一作品图像容器（Picture）
  * 结合 expo-image 内存回收键（recyclingKey）与平滑淡入过渡，
@@ -538,21 +541,24 @@ export function Picture({
   focusY = 50,
   priority = 'normal',
 }: {
-  src: number
+  src: MediaSource
   ratio?: number
   radius?: number
   focusY?: number
   priority?: 'normal' | 'high'
 }) {
   const { colors } = useTheme()
+  // 本地 file:// 图片直接传原始 string URI，确保重绘引用稳定且首帧即时渲染不重复淡入
+  const isLocalUri = typeof src !== 'number'
+  const source = isLocalUri ? src.uri : src
   return (
     <Image
-      source={src}
-      recyclingKey={String(src)}
+      source={source}
+      recyclingKey={String(source)}
       priority={priority}
       contentPosition={{ top: `${focusY}%`, left: '50%' }}
-      cachePolicy="memory"
-      transition={180}
+      cachePolicy={isLocalUri ? 'memory-disk' : 'memory'}
+      transition={isLocalUri ? 0 : 180}
       accessible={false}
       contentFit="cover"
       style={{

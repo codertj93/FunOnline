@@ -149,6 +149,9 @@ export const shapes = {
   },
   "SunMoon": {
     "line": "M12 3a9 9 0 1 0 9 9 6.5 6.5 0 0 1-9-9Z"
+  },
+  "Camera": {
+    "line": "M4.5 7.5h2.7l1.6-2.2q.4-.5 1.1-.5h4.2q.7 0 1.1.5l1.6 2.2h2.7q2 0 2 2v8q0 2-2 2h-15q-2 0-2-2v-8q0-2 2-2ZM12 9.8a3.7 3.7 0 1 0 0 7.4a3.7 3.7 0 1 0 0-7.4Z"
   }
 } satisfies Record<string, Shape>
 export type IconName=keyof typeof shapes

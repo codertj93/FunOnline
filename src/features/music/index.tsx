@@ -31,6 +31,7 @@ import {
   findTrack,
   formatFileSize,
   isLocalTrack,
+  trackCoverSource,
   updateLocalTrackMeta,
   useLocalTracks,
   type LocalTrack,
@@ -39,6 +40,8 @@ import { noFeed, selectScenario } from '@/data/scenarios'
 import {
   deleteLocalAudioTrack,
   importLocalAudioFiles,
+  importLocalAudioFolder,
+  type ImportAudioResult,
 } from '@/platform/importAudio'
 import {
   useSession,
@@ -99,6 +102,10 @@ export function Music() {
   const { colors, styles: ts } = useTheme()
   const [index, set] = useState(0)
   const [importing, setImporting] = useState(false)
+  const [importProgress, setImportProgress] = useState<{
+    done: number
+    total: number
+  } | null>(null)
   const [editingTrack, setEditingTrack] = useState<LocalTrack | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [editArtist, setEditArtist] = useState('')
@@ -133,11 +140,18 @@ export function Music() {
     router.push('/player')
   }
 
-  async function handleImport() {
+  async function runImport(
+    task: (
+      onProgress: (done: number, total: number) => void,
+    ) => Promise<ImportAudioResult>,
+  ) {
     if (importing) return
     setImporting(true)
+    setImportProgress(null)
     try {
-      const res = await importLocalAudioFiles()
+      const res = await task((done, total) =>
+        setImportProgress({ done, total }),
+      )
       if (res.canceled) return
       const skipped = res.duplicates + res.rejected + res.failed
       if (res.imported.length > 0) {
@@ -160,8 +174,12 @@ export function Music() {
       toast.show({ title: copy.importError, tone: 'error' })
     } finally {
       setImporting(false)
+      setImportProgress(null)
     }
   }
+
+  const handleImport = () => runImport(importLocalAudioFiles)
+  const handleImportFolder = () => runImport(importLocalAudioFolder)
 
   async function handleDeleteLocal(track: LocalTrack) {
     const confirmed = await dialog.confirm({
@@ -255,7 +273,7 @@ export function Music() {
                 }}
               >
                 <View style={{ borderRadius: 24, overflow: 'hidden' }}>
-                  <Sleeve id={id} src={art[t.pic % art.length]} />
+                  <Sleeve id={id} src={trackCoverSource(t)} />
                 </View>
               </View>
               <View style={{ flex: 1, gap: 3 }}>
@@ -334,14 +352,36 @@ export function Music() {
           <Card style={{ padding: 16, gap: 12 }}>
             <View style={{ gap: 4 }}>
               <Text style={ts.label}>{copy.importTitle}</Text>
-              <Text style={ts.caption}>{copy.importSubtitle}</Text>
+              <Text style={ts.caption}>
+                {Platform.OS === 'android'
+                  ? copy.importSubtitleAndroid
+                  : copy.importSubtitleIos}
+              </Text>
             </View>
             <Button
               icon={Upload}
               loading={importing}
-              label={importing ? copy.importing : copy.importAction}
+              label={
+                importing
+                  ? importProgress && importProgress.total > 1
+                    ? copy.importingProgress(
+                        importProgress.done,
+                        importProgress.total,
+                      )
+                    : copy.importing
+                  : copy.importAction
+              }
               onPress={() => void handleImport()}
             />
+            {Platform.OS === 'android' ? (
+              <Button
+                soft
+                icon={MusicNotes}
+                disabled={importing}
+                label={copy.importFolderAction}
+                onPress={() => void handleImportFolder()}
+              />
+            ) : null}
           </Card>
           {editingTrack ? (
             <Card style={{ padding: 16, gap: 12 }}>
@@ -713,7 +753,7 @@ export function Mini() {
                   active={playing && !failed && !loading}
                   style={{ width: 40 }}
                 >
-                  <DiscFace compact id={t.id} src={art[t.pic % art.length]} />
+                  <DiscFace compact id={t.id} src={trackCoverSource(t)} />
                 </SpinningDisc>
               ) : null}
               <View style={{ flex: 1, gap: 2 }}>
@@ -899,7 +939,7 @@ export function Player() {
         <View style={{ flex: 1, justifyContent: 'center' }}>
           <Turntable
             id={t.id}
-            src={art[t.pic % art.length]}
+            src={trackCoverSource(t)}
             active={playing && !failed && !loading}
             diameter={diameter}
           />

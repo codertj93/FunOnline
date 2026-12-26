@@ -22,7 +22,13 @@ import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import Svg, { Path } from 'react-native-svg'
 import { art, articles, photos } from '@/data/catalog'
-import { deleteLocalNote, useLocalNotes, type LocalNote } from '@/data/notes'
+import {
+  deleteLocalNote,
+  noteCoverSource,
+  useLocalNotes,
+  type LocalNote,
+} from '@/data/notes'
+import { deleteNoteCoverFile } from '@/platform/pickCoverImage'
 import { editionCopy } from '../editionCopy'
 import { editions, editionTracks } from '@/data/editions'
 import { markRead } from '@/data/library'
@@ -203,6 +209,7 @@ export function Article() {
     })
     if (!confirmed) return
     if (deleteLocalNote(entry.id)) {
+      void deleteNoteCoverFile(entry.coverUri)
       toast.show({ title: copy.noteDeleted, tone: 'info' })
       back()
     }
@@ -322,26 +329,35 @@ export function Article() {
                 ? entry.title.replace('，', '，\n')
                 : entry.title}
             </Text>
-            {photo && entry.body ? (
-              <View ref={origin.bind(photo.id)} collapsable={false}>
-                <Tap
-                  label={copy.photo}
-                  onPress={() => origin.open(photo.id, [photo.id])}
-                >
-                  <Picture
-                    src={art[entry.pic % art.length]}
-                    ratio={1.49}
-                    focusY={entry.pic === 7 ? 76 : 50}
-                    radius={5}
-                    priority="high"
-                  />
-                </Tap>
-                <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-                  <LiquidSurface dark style={styles.expand}>
-                    <Maximize size={17} color={c.white} />
-                  </LiquidSurface>
+            {entry.body && (isLocal && entry.coverUri ? true : Boolean(photo)) ? (
+              isLocal && entry.coverUri ? (
+                <Picture
+                  src={noteCoverSource(entry)}
+                  ratio={1.49}
+                  radius={5}
+                  priority="high"
+                />
+              ) : photo ? (
+                <View ref={origin.bind(photo.id)} collapsable={false}>
+                  <Tap
+                    label={copy.photo}
+                    onPress={() => origin.open(photo.id, [photo.id])}
+                  >
+                    <Picture
+                      src={art[entry.pic % art.length]}
+                      ratio={1.49}
+                      focusY={entry.pic === 7 ? 76 : 50}
+                      radius={5}
+                      priority="high"
+                    />
+                  </Tap>
+                  <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                    <LiquidSurface dark style={styles.expand}>
+                      <Maximize size={17} color={c.white} />
+                    </LiquidSurface>
+                  </View>
                 </View>
-              </View>
+              ) : null
             ) : null}
             <Text
               style={[
@@ -349,14 +365,16 @@ export function Article() {
                 { color: muted, marginTop: 7, marginBottom: 18, fontSize: 12 },
               ]}
             >
-              {photo && entry.body
-                ? copy.figure(
-                    number,
-                    edition
-                      ? editionCopy.covers[editions.indexOf(edition)]
-                      : photo.title,
-                  ) + '　·　'
-                : ''}
+              {entry.body && isLocal && entry.coverUri
+                ? copy.figure(number, copy.customCoverBadge) + '　·　'
+                : photo && entry.body
+                  ? copy.figure(
+                      number,
+                      edition
+                        ? editionCopy.covers[editions.indexOf(edition)]
+                        : photo.title,
+                    ) + '　·　'
+                  : ''}
               {isLocal ? copy.noteSource : w.source}　·　{entry.date}
             </Text>
             <Text

@@ -7,7 +7,7 @@
  * 3. 与内置样板曲目通过 allTracks() / findTrack() 统一聚合，不改动内置样本目录的原始排序。
  */
 import { create } from 'zustand'
-import { tracks } from '@/data/catalog'
+import { art, tracks } from '@/data/catalog'
 import { persist, value } from '@/data/library'
 import { recordFault } from '@/platform/diagnostics'
 
@@ -19,6 +19,8 @@ export type LocalTrack = {
   artist: string
   uri: string
   pic: number
+  /** 从音频文件（MP3 ID3v2 / M4A covr / FLAC PICTURE）解析并持久化的本机封面图路径 */
+  coverUri?: string
   seconds: number
   format: string
   sizeBytes: number
@@ -48,6 +50,14 @@ const validLocalId = (id: unknown): id is string =>
 /** 判断一条曲目是否为用户本地导入曲目。 */
 export function isLocalTrack(track: PlayableTrack): track is LocalTrack {
   return 'isLocal' in track && track.isLocal === true
+}
+
+/** 统一返回曲目的封面资源：本地曲目若已解析出内嵌封面则优先展示，否则回落画报封套。 */
+export function trackCoverSource(track: PlayableTrack): number | { uri: string } {
+  if (isLocalTrack(track) && track.coverUri) {
+    return { uri: track.coverUri }
+  }
+  return art[track.pic % art.length]
 }
 
 /** 确定性哈希分配内置画报封套下标，确保每首本地曲目都有协调的黑胶封面。 */
@@ -151,7 +161,14 @@ function hydrateLocalTracks(): LocalTrack[] {
           typeof t.addedAt === 'number'
         )
       })
-      .map((t) => ({ ...t, isLocal: true as const }))
+      .map((t) => ({
+        ...t,
+        coverUri:
+          typeof t.coverUri === 'string' && t.coverUri.startsWith('file://')
+            ? t.coverUri
+            : undefined,
+        isLocal: true as const,
+      }))
   } catch {
     recordFault('audioSnapshot')
     return []

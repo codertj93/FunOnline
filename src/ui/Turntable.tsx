@@ -7,6 +7,7 @@ import Animated, {
 import { SvgXml } from 'react-native-svg'
 import { SpinningDisc } from './Motion'
 import { Sleeve } from './Record'
+import type { MediaSource } from './index'
 
 // 刻纹在播放时轴对称，保留在静止层，避免持续重绘几十条同心线。
 const grooves = Array.from({ length: 49 }, (_, i) =>
@@ -72,7 +73,7 @@ const arm = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 230">
  */
 export function Turntable({ id, src, active, diameter }: {
   id: string
-  src: number
+  src: MediaSource
   active: boolean
   diameter: number
 }) {
