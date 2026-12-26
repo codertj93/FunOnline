@@ -1,0 +1,224 @@
+/**
+ * 全局应用主题引擎（浅色 / 深色 / 跟随系统）
+ *
+ * 设计约束：
+ * 1. 浅色模式延续美术馆纸白（#FCFAF5）与深陶橙（#AC3917）；
+ * 2. 深色模式采用深邃墨岩（#121417）、柔和暗卡（#1B1F25）与亮杏橙（#FF9965），保证对比度满足 WCAG AA；
+ * 3. 用户选择通过 SQLite preferences（key='appTheme'）持久化，默认跟随系统（'system'）；
+ * 4. 纯函数 resolveColorScheme 与色板独立导出，供单测直接覆盖而无需 React Native 原生环境。
+ */
+import { useMemo } from 'react'
+import { Platform, StyleSheet, useColorScheme } from 'react-native'
+import { create } from 'zustand'
+import { persist, value } from '@/data/library'
+import { recordFault } from '@/platform/diagnostics'
+
+export type ThemeMode = 'system' | 'light' | 'dark'
+export type ColorScheme = 'light' | 'dark'
+
+/** 浅色主题语义色板 */
+export const lightPalette = {
+  paper: '#FCFAF5',
+  white: '#FFFFFF',
+  tint: '#F1EDE7',
+  ink: '#201F1B',
+  muted: '#65605A',
+  line: '#E7E2DA',
+  green: '#AC3917',
+  dark: '#14171B',
+  darkSurface: '#24262A',
+  lime: '#FF9965',
+  red: '#B22F24',
+  soft: '#F2E6DA',
+  shimmer: '#E6E3D9',
+  sheet: '#FAF8F2',
+  sheetButton: '#EAE8DF',
+  onPrimary: '#FFFFFF',
+  glassTint: 'rgba(252, 250, 245, 0.46)',
+  glassSolid: '#FCFAF5',
+  glassBorder: 'rgba(32, 31, 27, 0.12)',
+  tabLens: 'rgba(174, 60, 21, 0.1)',
+  tabLensBorder: 'rgba(174, 60, 21, 0.09)',
+} as const
+
+/** 深色主题语义色板 */
+export const darkPalette: Record<keyof typeof lightPalette, string> = {
+  paper: '#121417',
+  white: '#1B1F25',
+  tint: '#252A32',
+  ink: '#F3EFE8',
+  muted: '#9EA3AC',
+  line: '#2B3038',
+  green: '#FF9965',
+  dark: '#0C0E11',
+  darkSurface: '#22262D',
+  lime: '#FFAD80',
+  red: '#E56B5B',
+  soft: '#33241D',
+  shimmer: '#232830',
+  sheet: '#1B1F25',
+  sheetButton: '#282D36',
+  onPrimary: '#1A1410',
+  glassTint: 'rgba(20, 24, 30, 0.62)',
+  glassSolid: '#171C23',
+  glassBorder: 'rgba(255, 153, 101, 0.2)',
+  tabLens: 'rgba(255, 153, 101, 0.18)',
+  tabLensBorder: 'rgba(255, 153, 101, 0.16)',
+}
+
+export type Palette = typeof darkPalette
+
+const validModes: readonly ThemeMode[] = ['system', 'light', 'dark']
+
+/** 校验并还原持久化的主题模式，损坏或未知值一律安全回落至跟随系统。 */
+export function parseThemeMode(raw: string | undefined): ThemeMode {
+  if (!raw) return 'system'
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (
+      typeof parsed === 'string' &&
+      validModes.includes(parsed as ThemeMode)
+    ) {
+      return parsed as ThemeMode
+    }
+  } catch {
+    /* ignore malformed preference */
+  }
+  return 'system'
+}
+
+/** 根据用户偏好与系统外观解析最终生效的浅色/深色方案。 */
+export function resolveColorScheme(
+  mode: ThemeMode,
+  systemScheme: 'light' | 'dark' | null | undefined,
+): ColorScheme {
+  if (mode === 'light' || mode === 'dark') return mode
+  return systemScheme === 'dark' ? 'dark' : 'light'
+}
+
+const useThemeStore = create<{ mode: ThemeMode }>(() => ({
+  mode: parseThemeMode(value('appTheme')),
+}))
+
+/** 切换全局应用主题并同步写入本机 SQLite 偏好。 */
+export function setThemeMode(mode: ThemeMode) {
+  if (!validModes.includes(mode)) return
+  useThemeStore.setState({ mode })
+  try {
+    persist('appTheme', JSON.stringify(mode))
+  } catch {
+    recordFault('audioSnapshot')
+  }
+}
+
+/** 读取当前用户设置的主题模式（system / light / dark）。 */
+export function useThemeMode(): ThemeMode {
+  return useThemeStore((state) => state.mode)
+}
+
+/** 根据当前色板构建标准排版与基础布局样式表。 */
+export function buildTypography(colors: Palette) {
+  return StyleSheet.create({
+    row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    spread: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    eyebrow: {
+      fontSize: 11,
+      lineHeight: 15,
+      fontWeight: '700',
+      letterSpacing: 1.2,
+      color: colors.green,
+    },
+    heading: {
+      fontSize: 32,
+      lineHeight: 40,
+      fontWeight: '700',
+      letterSpacing: -0.6,
+      color: colors.ink,
+    },
+    feature: {
+      fontFamily: Platform.select({ ios: 'Songti SC', android: 'serif' }),
+      fontSize: 27,
+      lineHeight: 36,
+      fontWeight: '700',
+      color: colors.ink,
+    },
+    caption: {
+      fontSize: 13,
+      lineHeight: 19,
+      fontWeight: '400',
+      color: colors.muted,
+      fontVariant: ['tabular-nums'],
+    },
+    title: {
+      fontSize: 23,
+      lineHeight: 31,
+      fontWeight: '600',
+      color: colors.ink,
+      letterSpacing: -0.4,
+    },
+    section: {
+      fontSize: 20,
+      lineHeight: 27,
+      fontWeight: '700',
+      letterSpacing: -0.2,
+      color: colors.ink,
+    },
+    body: { fontSize: 16, lineHeight: 25, color: colors.ink },
+    label: { fontSize: 16, lineHeight: 23, fontWeight: '600', color: colors.ink },
+    note: {
+      fontSize: 14,
+      lineHeight: 21,
+      color: colors.muted,
+      fontVariant: ['tabular-nums'],
+    },
+    tag: {
+      fontSize: 12,
+      lineHeight: 16,
+      fontWeight: '600',
+      letterSpacing: 0.4,
+      color: colors.green,
+    },
+    rule: {
+      borderBottomColor: colors.line,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+    },
+    input: {
+      fontSize: 16,
+      color: colors.ink,
+      backgroundColor: colors.white,
+      borderColor: colors.line,
+      borderWidth: 1,
+      borderRadius: 14,
+      borderCurve: 'continuous',
+      minHeight: 52,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+    },
+  })
+}
+
+const lightStyles = buildTypography(lightPalette)
+const darkStyles = buildTypography(darkPalette)
+
+/** 读取当前生效的完整主题对象（自动响应系统深浅切换与手动设置）。 */
+export function useTheme() {
+  const mode = useThemeMode()
+  const systemScheme = useColorScheme()
+  const scheme = resolveColorScheme(mode, systemScheme)
+  const isDark = scheme === 'dark'
+  return useMemo(
+    () => ({
+      mode,
+      scheme,
+      isDark,
+      colors: isDark ? darkPalette : lightPalette,
+      styles: isDark ? darkStyles : lightStyles,
+    }),
+    [mode, scheme, isDark],
+  )
+}

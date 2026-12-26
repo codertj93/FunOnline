@@ -12,7 +12,8 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 import Svg, { Path } from 'react-native-svg'
-import { art, tracks } from '@/data/catalog'
+import { art } from '@/data/catalog'
+import { findTrack, useLocalTracks } from '@/data/localTracks'
 import { editionTracks } from '@/data/editions'
 import {
   current,
@@ -21,7 +22,7 @@ import {
   toggle,
   useSession,
 } from '@/platform/player'
-import { c, Icon, s, Tap } from '@/ui'
+import { c, Icon, s, Tap, useTheme } from '@/ui'
 import { usePane } from '@/ui/Window'
 import { Close, Play, Wave } from '@/ui/icons'
 import { Sleeve } from '@/ui/Record'
@@ -69,9 +70,12 @@ export function Queue() {
     dark?: string
     seedId?: string
   }>()
+  useLocalTracks()
+  const { isDark } = useTheme()
   const { height, width, frame, fontScale } = usePane(true)
   const insets = useSafeAreaInsets()
-  const palette = dark === '1' ? night : light
+  const nightMode = dark === '1' || (dark !== '0' && isDark)
+  const palette = nightMode ? night : light
   const active = useSession(current)
   const dismissed = useSession((st) => st.dismissed)
   const snapshot = useSession((st) => st.ids)
@@ -152,7 +156,7 @@ export function Queue() {
       accessibilityViewIsModal
       onAccessibilityEscape={back}
     >
-      <StatusBar style={dark === '1' ? 'light' : 'dark'} />
+      <StatusBar style={nightMode ? 'light' : 'dark'} />
       <Animated.View
         pointerEvents="none"
         style={[StyleSheet.absoluteFill, { backgroundColor: '#06070b' }, shade]}
@@ -193,7 +197,7 @@ export function Queue() {
               <Icon
                 icon={Close}
                 surface
-                dark={dark === '1'}
+                dark={nightMode}
                 label={copy.close}
                 size={18}
                 color={palette.text}
@@ -228,7 +232,7 @@ export function Queue() {
           }}
         >
           {ordered.map((id, rank) => {
-            const t = tracks.find((x) => x.id === id)
+            const t = findTrack(id)
             if (!t) return null
             const live = hasCurrent && rank === 0
             const byline = live

@@ -21,7 +21,7 @@
 
 | Android 预览版扫码下载 | 分发与安装信息 |
 | :---: | :--- |
-| <img src="docs/screenshots/android-download-qr.png" width="164" height="164" alt="随身画报 Android 预览版蒲公英下载二维码" /> | **应用名称**：随身画报（`app.funonline.preview`）<br />**当前版本**：`v0.1.0` · Build 2（Android 独立离线预览版 · 无需 Metro）<br />**包体 / 更新**：134 MB · 2026-12-25<br />**在线下载**：[https://www.pgyer.com/suishenhuabao](https://www.pgyer.com/suishenhuabao)<br />**安装提示**：手机浏览器扫码或点击链接即可下载安装，首次安装需授权「允许安装未知来源应用」。iOS 端暂需通过本地 Xcode 模拟器或真机编译运行。 |
+| <img src="docs/screenshots/android-download-qr.png" width="164" height="164" alt="随身画报 Android 预览版蒲公英下载二维码" /> | **应用名称**：随身画报（`app.funonline.preview`）<br />**当前版本**：`v0.1.0` · Build 3（Android 独立离线预览版 · `arm64-v8a` · 无需 Metro）<br />**包体 / 更新**：45.1 MB · 2026-12-26<br />**在线下载**：[https://www.pgyer.com/suishenhuabao](https://www.pgyer.com/suishenhuabao)<br />**安装提示**：手机浏览器扫码或点击链接即可下载安装，首次安装需授权「允许安装未知来源应用」。iOS 端暂需通过本地 Xcode 模拟器或真机编译运行。 |
 
 ---
 
@@ -65,9 +65,9 @@
 | :--- | :--- |
 | **画报** | 横滑切换往期封面，点图进入全屏沉浸预览，点标题直达对应文章；壁纸库支持按题材筛选、排序与本地历史搜索。 |
 | **照片预览** | 横滑或点底部胶片切图，支持双击与捏合缩放；恢复原始倍率后下拉退出并精准回到来源页。 |
-| **阅读** | 支持精选、摄影、随笔分段与频道筛选；正文可调字号、切换纸色/夜读、底部伴听及呼出队列，撤稿内容自动从列表与翻篇顺序排除。 |
-| **乐库** | 推荐、全部曲目（含 8 首随包 HoliznaCC0 流行曲目 + 4 首原声试听）与最近播放共享全局唯一黑胶播放器；支持列表循环/单曲/随机三模式、列表循环下「下一首优先播放」（5 秒内可撤销）及跨列表切队列保进度。 |
-| **我的** | 按壁纸、文章、音乐分组管理与检索本机收藏，查看进程内最近浏览与最近收听；设置页支持阅读偏好、图片缓存清理、异常演练与隐私说明。 |
+| **阅读** | 支持精选、摄影、随笔与**我的随笔**四分段及频道筛选；支持新建、编辑、删除个人随笔/日记并自动缓存防丢草稿（纯本机 SQLite 持久化）；正文可调字号、切换纸色/夜读、底部伴听及呼出队列，撤稿内容自动从列表与翻篇顺序排除。 |
+| **乐库** | 推荐、全部曲目、**本地音乐**与最近播放共享全局唯一黑胶播放器；支持通过系统文件选择器零全局权限导入本机音频（MP3/M4A/WAV/FLAC 等）、自动解析歌手/歌名/时长并编辑重命名；支持列表循环/单曲/随机三模式、列表循环下「下一首优先播放」（5 秒内可撤销）及跨列表切队列保进度。 |
+| **我的** | 按壁纸、文章、音乐分组管理与检索本机收藏（固定顶栏与分段栏，横向丝滑切换零抖动），查看进程内最近浏览与最近收听；设置页支持**浅色 / 夜间 / 跟随系统**三态外观主题、Android 应用内检查更新、阅读偏好、图片缓存清理、异常演练与隐私说明。 |
 
 ### 产品与隐私边界
 
@@ -135,7 +135,7 @@ npm run android -- --no-bundler
 
 ### 打包 Android 独立安装包（APK）
 
-按 `preview` 变体编译离线可分发的 Release APK（`app.funonline.preview`，无需 Metro），产物自动归档至被 Git 忽略的 `dist/apk/`，并**自动清理旧包（本地最多仅保留最新 1 份 APK）**：
+按 `preview` 变体编译离线可分发的 Release APK（`app.funonline.preview`，无需 Metro），默认仅打 `arm64-v8a` 单架构并启用原生库压缩与 R8 资源裁剪（包体约 45 MB，较四架构未压缩包缩减约 66%），产物自动归档至被 Git 忽略的 `dist/apk/`，并**自动清理旧包（本地最多仅保留最新 1 份 APK）**：
 
 ```sh
 # 快速增量打包（已匹配 preview 原生目录时跳过 prebuild）
@@ -165,8 +165,8 @@ npm run android:apk:clean
 | 维度 | 选型与工程实践 |
 | :--- | :--- |
 | **应用框架** | Expo SDK 58（CNG 连续原生生成）· React Native 0.88.2（New Architecture / Fabric）· Expo Router 文件路由 · TypeScript Strict |
-| **视觉与动效** | iOS 26 原生 Liquid Glass 折射（`expo-glass-effect` + `expo-blur`，自动守卫「降低透明度」）· Reanimated 4 · Gesture Handler 3 · 自定义矢量图标 |
-| **媒体引擎** | 根级单实例 `expo-audio` 会话引擎 + `generation` 代次防串音保护 · 本地 `file://` 音频资产解析 · 原生错误即时熔断 · `expo-image` · `expo-media-library` |
+| **视觉与动效** | 浅/深双色品牌启动页与无跳变画报帷幕（`expo-splash-screen`）· 全局浅色/夜间/跟随系统三态主题 · iOS 26 原生 Liquid Glass 折射（`expo-glass-effect` + `expo-blur`，自动守卫「降低透明度」）· Reanimated 4 · Gesture Handler 3 · 标准化通用控件库 |
+| **媒体引擎** | 根级单实例 `expo-audio` 会话引擎 + `generation` 代次防串音保护 · 零全局权限本机音频导入（`expo-document-picker`）· 本地 `file://` 音频资产解析 · 原生错误即时熔断 · `expo-image` · `expo-media-library` |
 | **状态与数据** | Zustand（播放会话投影）· TanStack Query（内容目录缓存）· `expo-sqlite`（STRICT Schema、事务升级与故障降级）· OpenAPI 3.1 契约校验 |
 | **分发与隔离** | `development` / `preview` / `production` 三变体包名与 URL Scheme 隔离 · `fingerprint` 运行时版本策略 · 未授权前阻断生产构建 |
 
@@ -176,10 +176,10 @@ npm run android:apk:clean
 | :--- | :--- |
 | [src/app](src/app) | 根布局、四栏主导航（`(tabs)`）、全屏图片预览（`photo/[id]`）、播放器（`player`）与队列（`queue`）路由 |
 | [src/features](src/features) | 画报封面、壁纸库、阅读与伴听、乐库与队列、我的收藏、意见反馈与异常演练模块 |
-| [src/ui](src/ui) | 设计 Token、中文文案资源、Liquid Glass 封装、黑胶唱机动效、自适应窗口与手势组件 |
-| [src/data](src/data) | 本地样板目录、选期映射、OpenAPI 契约适配、SQLite 存储与领域纯规则 |
-| [src/platform](src/platform) | 全局根级 `expo-audio` 播放会话引擎、相册最小权限写入适配器与进程内诊断计数 |
-| [modules](modules) · [plugins](plugins) | `FunWindow` 原生窗口探针模块与 Android 工具链 CNG 配置插件 |
+| [src/ui](src/ui) | 全局日夜主题（`theme.ts`）、标准化控件（`Controls.tsx`）、品牌启动帷幕（`LaunchScreen.tsx`）、中文文案资源、Liquid Glass 封装、黑胶唱机动效与零抖动横向分段手势 |
+| [src/data](src/data) | 本地样板目录、本地导入音乐与个人随笔/草稿持久化、选期映射、OpenAPI 契约适配、SQLite 存储与领域纯规则 |
+| [src/platform](src/platform) | 全局根级 `expo-audio` 播放会话引擎、本机音频文件导入器、Android 应用内更新检查、相册最小权限写入适配器与进程内诊断计数 |
+| [modules](modules) · [plugins](plugins) | `FunWindow` 原生窗口探针模块、Android 工具链与包体精简 CNG 配置插件 |
 | [tests](tests) | 业务规则、SQLite 迁移、音频故障与会话状态、路由导航及仓库完整性自动化单测 |
 
 ---
@@ -188,7 +188,7 @@ npm run android:apk:clean
 
 ### 提交前全量门禁
 
-合并或提交代码前执行全量检查，覆盖 TypeScript 严格检查、ESLint、99 项自动化单测、OpenAPI 契约、SQLite Schema、Expo 依赖一致性、`expo-doctor`、README 相对链接与敏感文件审计：
+合并或提交代码前执行全量检查，覆盖 TypeScript 严格检查、ESLint、104 项自动化单测、OpenAPI 契约、SQLite Schema、Expo 依赖一致性、`expo-doctor`、README 相对链接与敏感文件审计：
 
 ```sh
 bash scripts/dev/提交前全量校验.command

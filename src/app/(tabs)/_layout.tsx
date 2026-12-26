@@ -36,7 +36,7 @@ import { usePane, useReportDock } from '@/ui/Window'
 import { Tabs, usePathname, useSegments } from 'expo-router'
 import { Landscape, Journal, MusicNotes, Profile } from '@/ui/icons'
 import { Mini } from '@/features/music'
-import { c } from '@/ui'
+import { useTheme } from '@/ui'
 import { LiquidSurface } from '@/ui/Glass'
 import { tapSelection } from '@/ui/haptics'
 import { w } from '@/ui/words'
@@ -66,11 +66,13 @@ function FloatingTabBar({
   navigateToTab,
   insets,
 }: TabBarProps) {
+  const { colors, isDark } = useTheme()
   const { rail, split, fontScale, height, left } = usePane()
   const report = useReportDock()
   const pathname = usePathname()
   const segments = useSegments()
   const onCover = pathname === '/' && !rail && !split
+  const darkChrome = onCover || isDark
   const hasMini = useSession((st) => st.ids.length > 0 && !st.dismissed)
   const onRootTab = !isNestedSubRoute(segments, pathname)
   // 紧凑屏进入二级子页时隐藏底部四栏 TabBar；宽屏侧栏（rail）与半折分区（split）保持持久导航
@@ -168,7 +170,7 @@ function FloatingTabBar({
         <LiquidSurface
           isInteractive
           glassStyle="regular"
-          dark={onCover}
+          dark={darkChrome}
           style={{
             width: '100%',
             maxWidth: 460,
@@ -176,7 +178,9 @@ function FloatingTabBar({
             borderCurve: 'continuous',
             boxShadow:
               Platform.OS === 'ios'
-                ? '0 10px 30px rgba(22, 30, 41, 0.14)'
+                ? darkChrome
+                  ? '0 10px 30px rgba(0, 0, 0, 0.36)'
+                  : '0 10px 30px rgba(22, 30, 41, 0.14)'
                 : undefined,
             elevation: Platform.OS === 'android' ? 5 : undefined,
           }}
@@ -203,12 +207,15 @@ function FloatingTabBar({
                     width: slotWidth,
                     borderRadius: 26,
                     overflow: 'hidden',
-                    backgroundColor:
-                      onCover ? 'rgba(255,255,255,0.14)' : Platform.OS === 'ios'
-                        ? 'rgba(174, 60, 21, 0.1)'
-                        : c.soft,
+                    backgroundColor: onCover
+                      ? 'rgba(255,255,255,0.14)'
+                      : Platform.OS === 'ios'
+                        ? colors.tabLens
+                        : colors.soft,
                     borderWidth: StyleSheet.hairlineWidth,
-                    borderColor: 'rgba(174, 60, 21, 0.09)',
+                    borderColor: onCover
+                      ? 'rgba(255,255,255,0.14)'
+                      : colors.tabLensBorder,
                   },
                   lensStyle,
                 ]}
@@ -219,7 +226,13 @@ function FloatingTabBar({
               const tab = sections.find((item) => item.name === route.name)
               if (!tab) return null
               const focused = index === state.index
-              const color = onCover ? (focused?'#FFAB81':'#FFFFFF') : focused ? c.green : c.muted
+              const color = onCover
+                ? focused
+                  ? '#FFAB81'
+                  : '#FFFFFF'
+                : focused
+                  ? colors.green
+                  : colors.muted
               return (
                 <Pressable
                   key={route.key}
@@ -230,7 +243,7 @@ function FloatingTabBar({
                     flex: 1,
                     height: rail ? undefined : '100%',
                     width: rail ? '100%' : undefined,
-                    backgroundColor: rail && focused ? c.soft : undefined,
+                    backgroundColor: rail && focused ? colors.soft : undefined,
                     borderRadius: 24,
                     alignItems: 'center',
                     justifyContent: 'center',

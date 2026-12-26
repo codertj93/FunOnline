@@ -11,6 +11,7 @@ test('T11 · compact bottom tab bar shows only on the four root tabs and hides o
     '/search',
     '/category/自然',
     '/news/channels',
+    '/news/compose',
     '/news/article/sound',
     '/music/playlist/night',
     '/library/favorites',

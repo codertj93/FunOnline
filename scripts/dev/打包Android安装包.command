@@ -93,10 +93,19 @@ if [ "$PREPARE_ONLY" -eq 1 ]; then
   exit 0
 fi
 
-log_step "正在执行 Gradle ${GRADLE_TASK}（APP_VARIANT=${BUILD_KIND}）..."
+# 预览 Release 包默认仅编译 arm64-v8a（覆盖主流真机与 Apple Silicon 模拟器，避免打入 70+ MB 模拟器 x86/x86_64 架构）；
+# 如需自定义架构，可通过环境变量 ANDROID_ARCHS 覆盖（例如 ANDROID_ARCHS=arm64-v8a,armeabi-v7a）。
+GRADLE_ARGS=("$GRADLE_TASK")
+if [ "$BUILD_KIND" = "preview" ]; then
+  TARGET_ARCHS="${ANDROID_ARCHS:-arm64-v8a}"
+  GRADLE_ARGS+=("-PreactNativeArchitectures=${TARGET_ARCHS}")
+  log_step "正在执行 Gradle ${GRADLE_TASK}（APP_VARIANT=${BUILD_KIND} · ABI=${TARGET_ARCHS}）..."
+else
+  log_step "正在执行 Gradle ${GRADLE_TASK}（APP_VARIANT=${BUILD_KIND}）..."
+fi
 (
   cd "$PROJECT_ROOT/android"
-  APP_VARIANT="$BUILD_KIND" ./gradlew "$GRADLE_TASK"
+  APP_VARIANT="$BUILD_KIND" ./gradlew "${GRADLE_ARGS[@]}"
 ) || pause_exit $?
 
 if [ ! -f "$PROJECT_ROOT/$RAW_APK" ]; then

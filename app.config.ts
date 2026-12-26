@@ -14,11 +14,12 @@ const config: ExpoConfig = {
   runtimeVersion: { policy: 'fingerprint' },
   updates: { enabled: false, url: 'https://u.expo.dev/' + projectId },
   icon: './assets/icon.png',
-  userInterfaceStyle: 'light',
+  userInterfaceStyle: 'automatic',
   backgroundColor: '#FCFAF5',
   ios: { bundleIdentifier: id },
   android: {
     package: id,
+    versionCode: 3,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#F8EFDF',
@@ -34,8 +35,22 @@ const config: ExpoConfig = {
   },
   plugins: [
     './plugins/withAndroidToolchain',
+    './plugins/withAndroidPackaging',
     'expo-router',
     'expo-sqlite',
+    [
+      'expo-splash-screen',
+      {
+        backgroundColor: '#F7F3E7',
+        image: './assets/splash-light.png',
+        imageWidth: 230,
+        resizeMode: 'contain',
+        dark: {
+          backgroundColor: '#121317',
+          image: './assets/splash-dark.png',
+        },
+      },
+    ],
     [
       'expo-audio',
       {
@@ -56,6 +71,8 @@ const config: ExpoConfig = {
   ],
   extra: {
     variant,
+    androidBuild: 3,
+    androidDownloadUrl: 'https://www.pgyer.com/suishenhuabao',
     eas: { projectId },
   },
 }

@@ -28,6 +28,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useDockHeight } from './Window'
 import { clearance } from './adaptive'
+import { useTheme } from './theme'
 
 // 未获得系统设置时先用实底。每个运行时只有一对订阅，避免列表圆钮重复查询。
 const subscribers = new Set<() => void>()
@@ -116,10 +117,12 @@ export function LiquidSurface({
   style,
   glassStyle = 'regular',
   isInteractive = false,
-  dark = false,
+  dark,
   tintColor,
   intensity = 82,
 }: LiquidSurfaceProps) {
+  const { isDark } = useTheme()
+  const night = dark ?? isDark
   const reduceTransparency = useReduceTransparency()
 
   // iOS 26+ 原生液态玻璃（不设 overflow: 'hidden' 以保留原生边缘高光）
@@ -127,11 +130,11 @@ export function LiquidSurface({
     return (
       <GlassView
         glassEffectStyle={glassStyle}
-        colorScheme={dark ? 'dark' : 'light'}
+        colorScheme={night ? 'dark' : 'light'}
         isInteractive={isInteractive}
         tintColor={
           tintColor ??
-          (dark ? 'rgba(22, 30, 41, 0.52)' : 'rgba(252, 250, 245, 0.42)')
+          (night ? 'rgba(22, 30, 41, 0.52)' : 'rgba(252, 250, 245, 0.42)')
         }
         style={style}
       >
@@ -144,13 +147,13 @@ export function LiquidSurface({
   if (!reduceTransparency && Platform.OS === 'ios' && Number.parseInt(String(Platform.Version), 10) < 26) {
     return (
       <BlurView
-        tint={dark ? 'systemMaterialDark' : 'systemChromeMaterialLight'}
+        tint={night ? 'systemMaterialDark' : 'systemChromeMaterialLight'}
         intensity={intensity}
         style={[
           {
             overflow: 'hidden',
             borderWidth: StyleSheet.hairlineWidth,
-            borderColor: dark
+            borderColor: night
               ? 'rgba(255, 255, 255, 0.16)'
               : 'rgba(32, 31, 27, 0.08)',
           },
@@ -167,9 +170,9 @@ export function LiquidSurface({
     <View
       style={[
         {
-          backgroundColor: dark ? '#171F2A' : '#FCFAF5',
+          backgroundColor: night ? '#171F2A' : '#FCFAF5',
           borderWidth: StyleSheet.hairlineWidth,
-          borderColor: dark
+          borderColor: night
             ? 'rgba(255, 153, 101, 0.22)'
             : 'rgba(32, 31, 27, 0.12)',
           overflow: 'hidden',

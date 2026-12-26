@@ -89,6 +89,12 @@ const adapters = {
     },
   },
   '@/data/catalog': { tracks },
+  '@/data/localTracks': {
+    allTracks: () => tracks,
+    findTrack: (id) => tracks.find((t) => t.id === id),
+    isLocalTrack: (t) => Boolean(t?.localUri),
+    updateLocalTrackDuration: () => {},
+  },
   '@/data/library': {
     value: () => snapshot,
     persist: (_, v) => {

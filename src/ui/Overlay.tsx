@@ -33,6 +33,7 @@ import { Check, Close, Retry } from './icons'
 import { useFloatingClearance } from './Glass'
 import { notifyError, notifySuccess, tapLight, tapMedium } from './haptics'
 import { SpringPressable } from './Motion'
+import { useTheme } from './theme'
 import { w } from './words'
 
 export type ToastTone = 'success' | 'info' | 'error' | 'undo'
@@ -329,6 +330,7 @@ function ToastView({ item }: { item: NonNullable<ToastState> }) {
 }
 
 function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
+  const { colors, isDark } = useTheme()
   const insets = useSafeAreaInsets()
   const pane = usePane(true)
   const backdrop = useSharedValue(0)
@@ -389,12 +391,13 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
             maxHeight: Math.max(100, pane.height - insets.top - 12),
             maxWidth: 480,
             alignSelf: 'center',
-            backgroundColor: '#FAF8F2',
+            backgroundColor: colors.sheet,
             borderTopLeftRadius: 24,
             borderTopRightRadius: 24,
             borderCurve: 'continuous',
-
-            boxShadow: '0 -8px 32px rgba(8, 22, 17, 0.18)',
+            borderTopWidth: isDark ? StyleSheet.hairlineWidth : 0,
+            borderColor: colors.line,
+            boxShadow: '0 -8px 32px rgba(8, 22, 17, 0.24)',
           },
           sheetStyle,
         ]}
@@ -408,7 +411,7 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
             width: 38,
             height: 4,
             borderRadius: 999,
-            backgroundColor: '#D4D1C7',
+            backgroundColor: colors.line,
             alignSelf: 'center',
             marginBottom: 4,
           }}
@@ -420,7 +423,7 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
               fontSize: 21,
               lineHeight: 28,
               fontWeight: '700',
-              color: '#13221D',
+              color: colors.ink,
             }}
           >
             {item.title}
@@ -430,7 +433,7 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
               style={{
                 fontSize: 15,
                 lineHeight: 23,
-                color: '#566660',
+                color: colors.muted,
               }}
             >
               {item.message}
@@ -449,13 +452,19 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
               minHeight: 52,
               borderRadius: 14,
               borderCurve: 'continuous',
-              backgroundColor: item.destructive ? '#C24224' : '#AC3917',
+              backgroundColor: item.destructive ? colors.red : colors.green,
               alignItems: 'center',
               justifyContent: 'center',
               paddingHorizontal: 18,
             }}
           >
-            <Text style={{ fontSize: 16, fontWeight: '600', color: '#FFFFFF' }}>
+            <Text
+              style={{
+                fontSize: 16,
+                fontWeight: '600',
+                color: item.destructive ? '#FFFFFF' : colors.onPrimary,
+              }}
+            >
               {item.confirmLabel}
             </Text>
           </SpringPressable>
@@ -469,13 +478,13 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
               minHeight: 50,
               borderRadius: 14,
               borderCurve: 'continuous',
-              backgroundColor: '#EAE8DF',
+              backgroundColor: colors.sheetButton,
               alignItems: 'center',
               justifyContent: 'center',
               paddingHorizontal: 18,
             }}
           >
-            <Text style={{ fontSize: 16, fontWeight: '600', color: '#13221D' }}>
+            <Text style={{ fontSize: 16, fontWeight: '600', color: colors.ink }}>
               {item.cancelLabel ?? w.cancel}
             </Text>
           </SpringPressable>

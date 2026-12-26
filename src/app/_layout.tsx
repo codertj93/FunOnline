@@ -2,20 +2,26 @@
  * 应用根布局（Expo Router Root Layout）
  *
  * 职责边界：
- * 1. 包裹单一 GestureHandlerRootView，为全应用提供 UI 线程手势支持；
- * 2. 提供 TanStack QueryClientProvider 与根级音频生命周期挂载（mountPlayer）；
- * 3. 配置全局页面栈（四栏 Tabs + 沉浸预览/播放器/播放队列模态）；
- * 4. 在顶层挂载全局自定义 OverlayHost（Toast + 底部确认弹框），确保层级高于所有页面与模态。
+ * 1. 管理原生启动页（expo-splash-screen）的平滑保持与首帧淡出，杜绝冷启白屏；
+ * 2. 同步全局主题偏好（浅色 / 深色 / 跟随系统）至系统 Appearance 与状态栏样式；
+ * 3. 包裹单一 GestureHandlerRootView、QueryClientProvider 与根级音频生命周期挂载（mountPlayer）；
+ * 4. 配置全局页面栈（四栏 Tabs + 沉浸预览/播放器/播放队列模态）与顶层 OverlayHost。
  */
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Appearance, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import * as SplashScreen from 'expo-splash-screen'
 import { Stack, usePathname } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { mountPlayer } from '@/platform/player'
-import { c } from '@/ui'
+import { useTheme } from '@/ui'
+import { LaunchScreen } from '@/ui/LaunchScreen'
 import { WindowProvider } from '@/ui/Window'
 import { OverlayHost } from '@/ui/Overlay'
+
+void SplashScreen.preventAutoHideAsync().catch(() => {})
+SplashScreen.setOptions({ duration: 280, fade: true })
 
 const client = new QueryClient()
 
@@ -24,54 +30,91 @@ export const unstable_settings = { anchor: '(tabs)' }
 
 export default function Root() {
   const path = usePathname()
+  const { mode, isDark, colors } = useTheme()
+  const hidden = useRef(false)
+  const [showLaunch, setShowLaunch] = useState(true)
 
   // 在根级统一管理音频会话的 AppState 切后台与卸载释放，防止切栏串音
   useEffect(mountPlayer, [])
 
+  // 将用户选择的主题模式同步给系统 Appearance，确保原生键盘、开关与滚动条配色一致
+  useEffect(() => {
+    try {
+      Appearance.setColorScheme(mode === 'system' ? 'unspecified' : mode)
+    } catch {
+      /* 部分测试或旧运行环境不支持运行时切换 Appearance */
+    }
+  }, [mode])
+
+  const hideSplash = useCallback(() => {
+    if (hidden.current) return
+    hidden.current = true
+    void SplashScreen.hideAsync().catch(() => {})
+  }, [])
+
+  const hideLaunch = useCallback(() => setShowLaunch(false), [])
+
+  const forceLightStatus =
+    isDark ||
+    (!showLaunch &&
+      (path === '/' || path.startsWith('/photo/') || path === '/player'))
+  const statusStyle = forceLightStatus ? 'light' : 'dark'
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <QueryClientProvider client={client}>
-        <WindowProvider>
-          <StatusBar
-            style={
-              path === '/' || path.startsWith('/photo/') || path === '/player' ? 'light' : 'dark'
-            }
-          />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              // iOS 按视图控制器决定状态栏样式，全屏模态不能只依赖根节点的声明。
-              statusBarStyle: 'dark',
-              contentStyle: { backgroundColor: c.paper },
-            }}
-          >
-            <Stack.Screen name="(tabs)" options={{ statusBarStyle: path === '/' ? 'light' : 'dark' }} />
-            <Stack.Screen
-              name="photo/[id]"
-              options={{
-                presentation: 'transparentModal',
-                statusBarStyle: 'light',
-                animation: 'none',
-                gestureEnabled: false,
-                contentStyle: { backgroundColor: 'transparent' },
+      <View style={{ flex: 1, backgroundColor: colors.paper }}>
+        <QueryClientProvider client={client}>
+          <WindowProvider>
+            <StatusBar style={statusStyle} />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                // iOS 按视图控制器决定状态栏样式，全屏模态不能只依赖根节点的声明。
+                statusBarStyle: isDark ? 'light' : 'dark',
+                contentStyle: { backgroundColor: colors.paper },
               }}
-            />
-            <Stack.Screen
-              name="player"
-              options={{ presentation: 'fullScreenModal', statusBarStyle: 'light' }}
-            />
-            <Stack.Screen
-              name="queue"
-              options={{
-                presentation: 'transparentModal', animation: 'fade',
-                gestureEnabled: false,
-                contentStyle: { backgroundColor: 'transparent' },
-              }}
-            />
-          </Stack>
-          <OverlayHost />
-        </WindowProvider>
-      </QueryClientProvider>
+            >
+              <Stack.Screen
+                name="(tabs)"
+                options={{
+                  statusBarStyle:
+                    isDark || path === '/' ? 'light' : 'dark',
+                }}
+              />
+              <Stack.Screen
+                name="photo/[id]"
+                options={{
+                  presentation: 'transparentModal',
+                  statusBarStyle: 'light',
+                  animation: 'none',
+                  gestureEnabled: false,
+                  contentStyle: { backgroundColor: 'transparent' },
+                }}
+              />
+              <Stack.Screen
+                name="player"
+                options={{
+                  presentation: 'fullScreenModal',
+                  statusBarStyle: 'light',
+                }}
+              />
+              <Stack.Screen
+                name="queue"
+                options={{
+                  presentation: 'transparentModal',
+                  animation: 'fade',
+                  gestureEnabled: false,
+                  contentStyle: { backgroundColor: 'transparent' },
+                }}
+              />
+            </Stack>
+            <OverlayHost />
+            {showLaunch ? (
+              <LaunchScreen onReady={hideSplash} onFinished={hideLaunch} />
+            ) : null}
+          </WindowProvider>
+        </QueryClientProvider>
+      </View>
     </GestureHandlerRootView>
   )
 }

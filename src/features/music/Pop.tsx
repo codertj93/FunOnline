@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { Linking, Text, View } from 'react-native'
 import { appleSongPage, weekndSongs } from '@/data/pop'
-import { Card, Tap, c, s } from '@/ui'
+import { Card, Tap, useTheme } from '@/ui'
 import { ChevronDown, ChevronRight, ExternalLink } from '@/ui/icons'
 import { toast } from '@/ui/Overlay'
 import { w } from '@/ui/words'
@@ -20,6 +20,7 @@ async function openSong(id: string) {
 
 /** 站外曲目独立呈现，避免误进本地队列。 */
 export function ArtistLinks({ offline }: { offline: boolean }) {
+  const { colors: c, styles: s } = useTheme()
   const [expanded, setExpanded] = useState(false)
   const Chevron = expanded ? ChevronDown : ChevronRight
   return (

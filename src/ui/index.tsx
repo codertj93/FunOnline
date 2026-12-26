@@ -1,15 +1,14 @@
 /**
- * FunOnline（随身画报）核心设计令牌与基础组件库
+ * FunOnline（随身画报）核心设计令牌与基础组件库入口（src/ui/index.tsx）
  *
  * 视觉体系：
- * - 纸白底色（#FCFAF5）营造美术馆实体画报的温润触感，拒绝刺眼纯白与廉价模板卡片；
- * - 深松绿（#AC3917）承担品牌主操作与选中态，青柠（#FF9965）仅在关键灵感时刻克制点睛；
- * - 所有交互原语满足 iOS ≥44pt / Android ≥48dp 触控热区、动态字体放大与读屏无障碍规范。
+ * - 支持「浅色（纸白 #FCFAF5 + 深陶橙 #AC3917）/ 深色（墨岩 #121417 + 亮杏橙 #FF9965）/ 跟随系统」三态主题；
+ * - 所有核心容器与交互原语（HomeBar / Page / Button / Icon / Card / Badge / Empty / Segments / Controls）
+ *   自动订阅全局主题，满足 iOS ≥44pt / Android ≥48dp 触控热区、动态字体放大与读屏无障碍规范。
  */
 import { usePane } from '@/ui/Window'
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -24,136 +23,80 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { Image } from 'expo-image'
 import { useScrollToTop } from 'expo-router'
 import { ChevronLeft, type AppIcon } from '@/ui/icons'
-import type { ScrollAnchor } from './Feed'
+import type { ScrollAnchor, SwipeConfig } from './Feed'
 import { LiquidSurface, useFloatingClearance } from './Glass'
 import { tapLight } from './haptics'
 import { EditorialLoader, SlidingSegments, SpringPressable } from './Motion'
+import { SegmentSwipe } from './SegmentSwipe'
+import {
+  buildTypography,
+  lightPalette,
+  useTheme,
+  useThemeMode,
+  setThemeMode,
+  type ThemeMode,
+} from './theme'
 import { w } from './words'
 
-/** 全局语义颜色令牌：V5 纸色与橙红唱片封套 */
-export const c = {
-  paper: '#FCFAF5',
-  white: '#FFFFFF',
-  tint: '#F1EDE7',
-  ink: '#201F1B',
-  muted: '#65605A',
-  line: '#E7E2DA',
-  green: '#AC3917',
-  dark: '#14171B',
-  darkSurface: '#24262A',
-  lime: '#FF9965',
-  red: '#B22F24',
-  soft: '#F2E6DA',
-}
+/** 静态浅色默认色板（供深色固定页如封面/播放器或无 Hook 静态样式兼容使用） */
+export const c = lightPalette
 
-/** 公共排版与布局样式表（时间与计数均采用等宽数字 tabular-nums 防止跳动） */
-export const s = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  spread: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  eyebrow: {
-    fontSize: 11,
-    lineHeight: 15,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    color: c.green,
-  },
-  heading: {
-    fontSize: 32,
-    lineHeight: 40,
-    fontWeight: '700',
-    letterSpacing: -0.6,
-    color: c.ink,
-  },
-  feature: {
-    fontFamily: Platform.select({ ios: 'Songti SC', android: 'serif' }),
-    fontSize: 27,
-    lineHeight: 36,
-    fontWeight: '700',
-    color: c.ink,
-  },
-  caption: {
-    fontSize: 13,
-    lineHeight: 19,
-    fontWeight: '400',
-    color: c.muted,
-    fontVariant: ['tabular-nums'],
-  },
-  title: {
-    fontSize: 23,
-    lineHeight: 31,
-    fontWeight: '600',
-    color: c.ink,
-    letterSpacing: -0.4,
-  },
-  section: {
-    fontSize: 20,
-    lineHeight: 27,
-    fontWeight: '700',
-    letterSpacing: -0.2,
-    color: c.ink,
-  },
-  body: { fontSize: 16, lineHeight: 25, color: c.ink },
-  label: { fontSize: 16, lineHeight: 23, fontWeight: '600', color: c.ink },
-  note: {
-    fontSize: 14,
-    lineHeight: 21,
-    color: c.muted,
-    fontVariant: ['tabular-nums'],
-  },
-  tag: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '600',
-    letterSpacing: 0.4,
-    color: c.green,
-  },
-  rule: {
-    borderBottomColor: c.line,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  input: {
-    fontSize: 16,
-    color: c.ink,
-    backgroundColor: c.white,
-    borderColor: c.line,
-    borderWidth: 1,
-    borderRadius: 14,
-    borderCurve: 'continuous',
-    minHeight: 52,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-})
+/** 静态浅色默认排版样式表（页面内请优先使用 useTheme().styles 以自动响应深浅主题） */
+export const s = buildTypography(lightPalette)
 
 /**
  * 一级页固定导航由安全区容器托管。左右等宽保留标题中轴，短横屏优先给内容让位。
  * @param props 标题、右侧快捷操作及可选的分段导航。
  */
-export function HomeBar({ title, action, children }: {
+export function HomeBar({
+  title,
+  action,
+  children,
+}: {
   title: string
-  action: ReactNode
+  action?: ReactNode
   children?: ReactNode
 }) {
+  const { colors, styles } = useTheme()
   const { usable, height, fontScale } = usePane()
   const compact = height < 480 && usable >= 540 && fontScale <= 1.25
   return (
-    <View style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line, backgroundColor: c.paper }}>
-      <View style={{
-        alignSelf: 'center', width: '100%', maxWidth: 780,
-        paddingHorizontal: usable < 360 ? 10 : 14,
-        paddingVertical: 4,
-      }}>
-        <View style={[s.row, { minHeight: 48 }]}>
-          <Text accessibilityRole="header" numberOfLines={1}
-            style={[s.section, { flex: 1, textAlign: 'left', paddingLeft:6, fontSize:compact?22:28, lineHeight:36 }]}>
+    <View
+      style={{
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.line,
+        backgroundColor: colors.paper,
+      }}
+    >
+      <View
+        style={{
+          alignSelf: 'center',
+          width: '100%',
+          maxWidth: 780,
+          paddingHorizontal: usable < 360 ? 10 : 14,
+          paddingVertical: 4,
+        }}
+      >
+        <View style={[styles.row, { minHeight: 48 }]}>
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={[
+              styles.section,
+              {
+                flex: 1,
+                textAlign: 'left',
+                paddingLeft: 6,
+                fontSize: compact ? 22 : 28,
+                lineHeight: 36,
+              },
+            ]}
+          >
             {title}
           </Text>
-          {compact && children ? <View style={{ maxWidth: '70%' }}>{children}</View> : null}
+          {compact && children ? (
+            <View style={{ maxWidth: '70%' }}>{children}</View>
+          ) : null}
           {action}
         </View>
         {!compact && children ? (
@@ -166,10 +109,11 @@ export function HomeBar({ title, action, children }: {
 
 /**
  * 标准短页面容器（Page）
- * 适用于详情页、设置页、播放器等有限内容场景；长内容流请使用虚拟化组件 Feed。
+ * 适用于详情页、设置页、随笔编辑等有限内容场景；长内容流请使用虚拟化组件 Feed。
  */
 export function Page({
   navigation,
+  swipe,
   children,
   refresh,
   loading = false,
@@ -178,6 +122,7 @@ export function Page({
   anchor,
 }: {
   navigation?: ReactNode
+  swipe?: SwipeConfig
   children: ReactNode
   refresh?: () => void
   loading?: boolean
@@ -185,6 +130,7 @@ export function Page({
   bottom?: boolean
   anchor?: ScrollAnchor
 }) {
+  const { colors } = useTheme()
   const ref = useRef<ScrollViewInstance>(null)
   const anchorKey = anchor?.key
   const getAnchor = anchor?.get
@@ -196,54 +142,69 @@ export function Page({
   }, [anchorKey, getAnchor])
   const { usable: width, frame } = usePane(bottom)
   const floatingBottom = useFloatingClearance(true)
+
+  const scrollNode = (
+    <ScrollView
+      ref={ref}
+      onScroll={
+        anchor
+          ? (event) => {
+              anchor.set(
+                anchor.key,
+                Math.max(0, event.nativeEvent.contentOffset.y),
+              )
+            }
+          : undefined
+      }
+      scrollEventThrottle={80}
+      scrollIndicatorInsets={{ bottom: bottom ? 0 : floatingBottom }}
+      automaticallyAdjustKeyboardInsets
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      showsVerticalScrollIndicator={false}
+      refreshControl={
+        refresh ? (
+          <RefreshControl
+            refreshing={loading}
+            onRefresh={refresh}
+            tintColor={dark ? colors.lime : colors.green}
+            colors={[colors.green]}
+          />
+        ) : undefined
+      }
+      contentContainerStyle={{
+        paddingHorizontal: width < 360 ? 16 : width >= 600 ? 24 : 20,
+        paddingTop: 10,
+        paddingBottom: bottom ? 40 : floatingBottom,
+        maxWidth: 780,
+        width: '100%',
+        alignSelf: 'center',
+        gap: 18,
+      }}
+    >
+      {children}
+    </ScrollView>
+  )
+
   return (
     <SafeAreaView
       edges={
         bottom ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']
       }
-      style={[frame, { flex: 1, backgroundColor: dark ? c.dark : c.paper }]}
+      style={[frame, { flex: 1, backgroundColor: dark ? colors.dark : colors.paper }]}
     >
       {navigation}
-      <ScrollView
-        ref={ref}
-        onScroll={
-          anchor
-            ? (event) => {
-                anchor.set(
-                  anchor.key,
-                  Math.max(0, event.nativeEvent.contentOffset.y),
-                )
-              }
-            : undefined
-        }
-        scrollEventThrottle={80}
-        scrollIndicatorInsets={{ bottom: bottom ? 0 : floatingBottom }}
-        automaticallyAdjustKeyboardInsets
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          refresh ? (
-            <RefreshControl
-              refreshing={loading}
-              onRefresh={refresh}
-              tintColor={dark ? c.lime : c.green}
-              colors={[c.green]}
-            />
-          ) : undefined
-        }
-        contentContainerStyle={{
-          paddingHorizontal: width < 360 ? 16 : width >= 600 ? 24 : 20,
-          paddingTop: 10,
-          paddingBottom: bottom ? 40 : floatingBottom,
-          maxWidth: 780,
-          width: '100%',
-          alignSelf: 'center',
-          gap: 18,
-        }}
-      >
-        {children}
-      </ScrollView>
+      {swipe ? (
+        <SegmentSwipe
+          index={swipe.index}
+          count={swipe.count}
+          onChange={swipe.onChange}
+        >
+          {scrollNode}
+        </SegmentSwipe>
+      ) : (
+        scrollNode
+      )}
     </SafeAreaView>
   )
 }
@@ -287,15 +248,15 @@ export function Tap({
 
 /**
  * 统一 48×48 触控图标按钮（Icon）
- * 支持可选柔和底衬（surface）用于页面顶栏操作入口，内置 UI 线程弹簧微缩与轻触感。
+ * 支持可选液态玻璃底衬（surface）用于页面顶栏操作入口，内置 UI 线程弹簧微缩与轻触感。
  */
 export function Icon({
   icon: Glyph,
-  color = c.ink,
+  color,
   solid = false,
   size = 22,
   surface = false,
-  dark = false,
+  dark,
   ...props
 }: Action & {
   icon: AppIcon
@@ -305,6 +266,9 @@ export function Icon({
   surface?: boolean
   dark?: boolean
 }) {
+  const { colors, isDark } = useTheme()
+  const night = dark ?? isDark
+  const iconColor = color ?? (dark ? '#FFFFFF' : colors.ink)
   return (
     <SpringPressable
       {...props}
@@ -321,7 +285,7 @@ export function Icon({
       {surface ? (
         <LiquidSurface
           isInteractive
-          dark={dark}
+          dark={night}
           glassStyle="regular"
           style={{
             width: 40,
@@ -329,15 +293,15 @@ export function Icon({
             borderRadius: 20,
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: dark
-              ? '0 4px 14px rgba(0, 0, 0, 0.22)'
+            boxShadow: night
+              ? '0 4px 14px rgba(0, 0, 0, 0.28)'
               : '0 2px 8px rgba(32, 31, 27, 0.07)',
           }}
         >
-          <Glyph size={size} strokeWidth={1.85} color={color} active={solid} />
+          <Glyph size={size} strokeWidth={1.85} color={iconColor} active={solid} />
         </LiquidSurface>
       ) : (
-        <Glyph size={size} strokeWidth={1.85} color={color} active={solid} />
+        <Glyph size={size} strokeWidth={1.85} color={iconColor} active={solid} />
       )}
     </SpringPressable>
   )
@@ -345,8 +309,8 @@ export function Icon({
 
 /**
  * 主/次操作按钮（Button）
- * 支持主松绿实心、柔和浅底（soft）、纯文字（plain）与高危（danger）风格，
- * 内置自定义 EditorialLoader 等待态与弹簧按压物理。
+ * 支持主品牌实心、柔和浅底（soft）、纯文字（plain）与高危（danger）风格，
+ * 自动适配浅/深主题对比度，内置自定义 EditorialLoader 等待态与弹簧按压物理。
  */
 export function Button({
   plain = false,
@@ -362,14 +326,23 @@ export function Button({
   loading?: boolean
   icon?: AppIcon
 }) {
+  const { colors, styles } = useTheme()
   const bg = plain
     ? 'transparent'
     : danger
-      ? c.red
+      ? colors.red
       : soft
-        ? c.tint
-        : c.green
-  const fg = plain ? (danger ? c.red : c.green) : soft ? c.ink : c.white
+        ? colors.tint
+        : colors.green
+  const fg = plain
+    ? danger
+      ? colors.red
+      : colors.green
+    : soft
+      ? colors.ink
+      : danger
+        ? '#FFFFFF'
+        : colors.onPrimary
 
   return (
     <SpringPressable
@@ -395,14 +368,16 @@ export function Button({
           color={fg}
           trackColor={
             plain || soft
-              ? 'rgba(17, 86, 67, 0.18)'
+              ? 'rgba(172, 57, 23, 0.18)'
               : 'rgba(255, 255, 255, 0.25)'
           }
         />
       ) : Glyph ? (
         <Glyph size={20} color={fg} />
       ) : null}
-      <Text style={[s.label, { flexShrink: 1, color: fg }]}>{props.label}</Text>
+      <Text style={[styles.label, { flexShrink: 1, color: fg }]}>
+        {props.label}
+      </Text>
     </SpringPressable>
   )
 }
@@ -422,12 +397,13 @@ export function Head({
   children?: ReactNode
   dark?: boolean
 }) {
-  const color = dark ? c.white : c.ink
+  const { colors, styles } = useTheme()
+  const color = dark ? '#FFFFFF' : colors.ink
   return (
     <View style={{ gap: 2 }}>
       <View
         style={[
-          s.spread,
+          styles.spread,
           {
             minHeight: 48,
             marginLeft: back ? -10 : 0,
@@ -441,14 +417,14 @@ export function Head({
             color={color}
             label={w.back}
             surface
-            dark={dark}
+            dark={dark || undefined}
             onPress={back}
           />
         )}
         <Text
           accessibilityRole="header"
           numberOfLines={1}
-          style={[back ? s.section : s.heading, { color, flex: 1 }]}
+          style={[back ? styles.section : styles.heading, { color, flex: 1 }]}
         >
           {title}
         </Text>
@@ -468,14 +444,15 @@ export function Badge({
   tone?: 'soft' | 'dark' | 'lime'
   selectable?: boolean
 }) {
+  const { colors, styles } = useTheme()
   const bg =
     tone === 'dark'
       ? 'rgba(22, 30, 41, 0.72)'
       : tone === 'lime'
-        ? c.lime
-        : c.soft
+        ? colors.lime
+        : colors.soft
   const fg =
-    tone === 'dark' ? c.white : tone === 'lime' ? c.dark : c.green
+    tone === 'dark' ? '#FFFFFF' : tone === 'lime' ? '#14171B' : colors.green
   return (
     <View
       style={{
@@ -486,7 +463,10 @@ export function Badge({
         backgroundColor: bg,
       }}
     >
-      <Text selectable={selectable} style={[s.tag, { color: fg, letterSpacing: 0.3 }]}>
+      <Text
+        selectable={selectable}
+        style={[styles.tag, { color: fg, letterSpacing: 0.3 }]}
+      >
         {text}
       </Text>
     </View>
@@ -501,16 +481,19 @@ export function Card({
   children: ReactNode
   style?: StyleProp<ViewStyle>
 }) {
+  const { colors, isDark } = useTheme()
   return (
     <View
       style={[
         {
-          backgroundColor: c.white,
+          backgroundColor: colors.white,
           borderRadius: 18,
           borderCurve: 'continuous',
           borderWidth: StyleSheet.hairlineWidth,
-          borderColor: c.line,
-          boxShadow: '0 2px 10px rgba(32, 31, 27, 0.04)',
+          borderColor: colors.line,
+          boxShadow: isDark
+            ? '0 4px 16px rgba(0, 0, 0, 0.22)'
+            : '0 2px 10px rgba(32, 31, 27, 0.04)',
           overflow: 'hidden',
         },
         style,
@@ -526,7 +509,7 @@ export function Segments({
   items,
   active,
   select,
-  dark = false,
+  dark,
 }: {
   items: string[]
   active: number
@@ -561,6 +544,7 @@ export function Picture({
   focusY?: number
   priority?: 'normal' | 'high'
 }) {
+  const { colors } = useTheme()
   return (
     <Image
       source={src}
@@ -576,7 +560,7 @@ export function Picture({
         aspectRatio: ratio,
         borderRadius: radius,
         borderCurve: 'continuous',
-        backgroundColor: c.tint,
+        backgroundColor: colors.tint,
       }}
     />
   )
@@ -590,6 +574,7 @@ export function Grid({
   children: ReactNode[]
   compact?: boolean
 }) {
+  const { styles } = useTheme()
   const { usable: width } = usePane()
   const columns = width >= 600 || (compact && width >= 360) ? 3 : 2
   return (
@@ -597,7 +582,10 @@ export function Grid({
       {Array.from(
         { length: Math.ceil(children.length / columns) },
         (_, row) => (
-          <View key={row} style={[s.row, { alignItems: 'flex-start', gap: 12 }]}>
+          <View
+            key={row}
+            style={[styles.row, { alignItems: 'flex-start', gap: 12 }]}
+          >
             {Array.from({ length: columns }, (_, i) => (
               <View key={i} style={{ flex: 1 }}>
                 {children[row * columns + i]}
@@ -622,6 +610,7 @@ export function Empty({
   icon?: AppIcon
   action?: ReactNode
 }) {
+  const { colors, styles } = useTheme()
   return (
     <View
       style={{
@@ -638,18 +627,18 @@ export function Empty({
             height: 56,
             borderRadius: 18,
             borderCurve: 'continuous',
-            backgroundColor: c.soft,
+            backgroundColor: colors.soft,
             alignItems: 'center',
             justifyContent: 'center',
             marginBottom: 4,
           }}
         >
-          <Glyph size={26} color={c.green} />
+          <Glyph size={26} color={colors.green} />
         </View>
       ) : null}
-      <Text style={[s.section, { textAlign: 'center' }]}>{title}</Text>
+      <Text style={[styles.section, { textAlign: 'center' }]}>{title}</Text>
       {body ? (
-        <Text style={[s.note, { textAlign: 'center', maxWidth: 280 }]}>
+        <Text style={[styles.note, { textAlign: 'center', maxWidth: 280 }]}>
           {body}
         </Text>
       ) : null}
@@ -660,5 +649,18 @@ export function Empty({
   )
 }
 
-/** 通用轻提示辅助导出，便于组件层统一调用 */
-export { tapLight }
+/** 统一导出主题钩子与规范化业务控件，供全应用一站式引入 */
+export {
+  tapLight,
+  useTheme,
+  useThemeMode,
+  setThemeMode,
+  type ThemeMode,
+}
+export {
+  SectionHeader,
+  ListRow,
+  SettingRow,
+  TextField,
+  ChoicePills,
+} from './Controls'

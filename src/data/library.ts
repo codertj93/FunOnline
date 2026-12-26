@@ -122,7 +122,16 @@ type SessionRow = {
   position_ms: number
   mode: number
 }
-export function value(key: 'session' | 'read' | 'readerPrefs') {
+export type PreferenceKey =
+  | 'session'
+  | 'read'
+  | 'readerPrefs'
+  | 'appTheme'
+  | 'localTracks'
+  | 'localNotes'
+  | 'noteDraft'
+
+export function value(key: PreferenceKey) {
   if (key === 'session') {
     const row = db?.getFirstSync<SessionRow>(
       "SELECT *, (SELECT value FROM preferences WHERE key='miniHidden') AS hidden FROM player_snapshot WHERE singleton=1 AND revision='sample-v1'",
@@ -145,11 +154,11 @@ export function value(key: 'session' | 'read' | 'readerPrefs') {
 }
 /**
  * 播放队列与迷你条可见性必须同时提交，避免中断后恢复到两个不同的会话。
- * @param key 仅允许阅读偏好、已读记录或播放会话。
- * @param data 经过序列化的本机状态。
+ * @param key 仅允许白名单内的本机偏好、播放会话、导入曲目与随笔数据键。
+ * @param data 经过序列化的合法 JSON 本机状态。
  * @throws 输入损坏、数据库不可写或事务提交失败时抛出。
  */
-export function persist(key: 'read' | 'session' | 'readerPrefs', data: string) {
+export function persist(key: PreferenceKey, data: string) {
   const d = db
   if (!d) throw Error('DATABASE_UNAVAILABLE')
   if (key === 'session') {

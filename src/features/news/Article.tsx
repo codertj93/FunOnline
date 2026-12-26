@@ -18,20 +18,28 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
-import { Stack, useLocalSearchParams } from 'expo-router'
+import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import Svg, { Path } from 'react-native-svg'
 import { art, articles, photos } from '@/data/catalog'
+import { deleteLocalNote, useLocalNotes, type LocalNote } from '@/data/notes'
 import { editionCopy } from '../editionCopy'
 import { editions, editionTracks } from '@/data/editions'
 import { markRead } from '@/data/library'
 import { recordVisit } from '@/data/visits'
 import { allowedURL } from '@/data/rules'
-import { Icon, Tap, Picture, c, s } from '@/ui'
-import { ChevronLeft, ArrowRight, Maximize, ExternalLink } from '@/ui/icons'
+import { Icon, Tap, Picture, c, s, useTheme } from '@/ui'
+import {
+  ChevronLeft,
+  ArrowRight,
+  Maximize,
+  ExternalLink,
+  Edit,
+  Trash,
+} from '@/ui/icons'
 import { LiquidSurface } from '@/ui/Glass'
 import { usePane } from '@/ui/Window'
-import { toast } from '@/ui/Overlay'
+import { dialog, toast } from '@/ui/Overlay'
 import { w } from '@/ui/words'
 import { usePhotoOrigin } from '../photoOrigin'
 import { useScenario } from '../Scenarios'
@@ -56,24 +64,30 @@ export function Article() {
   const chosen = sectionNumber(segment, copy.sections.length)
   const mode = useScenario()
   const withdrawn = mode === 'withdrawn' ? articles[0].id : undefined
-  const items = useMemo(
+  const localNotes = useLocalNotes()
+  const items = useMemo<(typeof articles[number] | LocalNote)[]>(
     () =>
-      readingList(
-        articles,
-        chosen,
-        filter ? w.channels[filter] : undefined,
-        withdrawn,
-      ),
-    [chosen, filter, withdrawn],
+      chosen === 3 || localNotes.some((n) => n.id === id)
+        ? localNotes
+        : readingList(
+            articles,
+            chosen,
+            filter ? w.channels[filter] : undefined,
+            withdrawn,
+          ),
+    [chosen, filter, withdrawn, localNotes, id],
   )
-  // 撤稿或恢复会改变列表下标。按标识保留正在阅读的文章，失效时显示占位。
-  const [selectedId, setSelectedId] = useState(id)
+  // 撤稿或恢复会改变列表下标。按标识保留正在阅读的文章，路由参数切换时同步目标文章。
+  const [selection, setSelection] = useState({ routeId: id, currentId: id })
+  const selectedId = selection.routeId === id ? selection.currentId : id
   const index = items.findIndex((item) => item.id === selectedId)
   const { frame, usable: width, fontScale } = usePane()
   const insets = useSafeAreaInsets()
+  const { isDark: appDark } = useTheme()
   const { theme, size } = useReaderSettings()
-  const dark = theme === 'night'
-  const { ink, paper, muted, accent } = papers[theme]
+  const effectiveTheme = appDark && theme === 'white' ? 'night' : theme
+  const dark = effectiveTheme === 'night'
+  const { ink, paper, muted, accent } = papers[effectiveTheme]
   const [showTools, setShowTools] = useState(false)
   const [dockHeight, setDockHeight] = useState(64)
   const origin = usePhotoOrigin()
@@ -103,9 +117,9 @@ export function Article() {
       contentHeight.set(0)
       scrollY.set(y)
       setStartY(y)
-      setSelectedId(next.id)
+      setSelection({ routeId: id, currentId: next.id })
     },
-    [items, offsetX, scrollY, contentHeight, offsets],
+    [id, items, offsetX, scrollY, contentHeight, offsets],
   )
 
   // 斜向手势留给正文纵滚，左右边缘留给系统返回。工作线程只捕获相邻稿件的可用性。
@@ -160,17 +174,39 @@ export function Article() {
   })
 
   if (!entry) return <Gone />
-  const edition = editions.find((e) => e.article === entry.id)
-  const number = numbered.findIndex((a) => a.id === entry.id) + 1
+  const isLocal = 'isLocal' in entry && entry.isLocal
+  const edition = isLocal ? undefined : editions.find((e) => e.article === entry.id)
+  const number = isLocal
+    ? index + 1
+    : numbered.findIndex((a) => a.id === entry.id) + 1
   const photo = photos.find((p) => p.pic === entry.pic)
   const seedId =
     edition?.track ?? (entry.id === 'sound' ? 'saturn-1' : 'morning-light')
   const showAudio = editionTracks.includes(seedId)
-  const url = entry.url
+  const url = 'url' in entry ? entry.url : null
   const safeURL = url && allowedURL(url) ? url : null
-  const mark = photographed.has(entry.id) ? copy.photography : copy.essay
+  const mark = isLocal
+    ? entry.channel
+    : photographed.has(entry.id)
+      ? copy.photography
+      : copy.essay
   const horizontal = width < 360 ? 17 : 24
   const bottom = Math.max(12, insets.bottom)
+  async function handleDeleteNote() {
+    if (!isLocal) return
+    const confirmed = await dialog.confirm({
+      title: copy.deleteNoteTitle,
+      message: copy.deleteNoteMessage,
+      confirmLabel: w.remove,
+      cancelLabel: w.cancel,
+      destructive: true,
+    })
+    if (!confirmed) return
+    if (deleteLocalNote(entry.id)) {
+      toast.show({ title: copy.noteDeleted, tone: 'info' })
+      back()
+    }
+  }
   function saveAnchor(e: NativeSyntheticEvent<NativeScrollEvent>) {
     const y = Math.max(0, e.nativeEvent.contentOffset.y)
     setOffsets((old) =>
@@ -193,6 +229,27 @@ export function Article() {
           {copy.reading}
         </Text>
         <View style={{ flexDirection: 'row' }}>
+          {isLocal ? (
+            <>
+              <Icon
+                label={copy.editNote}
+                icon={Edit}
+                color={ink}
+                onPress={() =>
+                  router.push({
+                    pathname: '/news/compose',
+                    params: { id: entry.id },
+                  })
+                }
+              />
+              <Icon
+                label={w.remove}
+                icon={Trash}
+                color={ink}
+                onPress={() => void handleDeleteNote()}
+              />
+            </>
+          ) : null}
           <Tap
             label={copy.font}
             onPress={() => setShowTools(true)}
@@ -272,7 +329,7 @@ export function Article() {
                   onPress={() => origin.open(photo.id, [photo.id])}
                 >
                   <Picture
-                    src={art[entry.pic]}
+                    src={art[entry.pic % art.length]}
                     ratio={1.49}
                     focusY={entry.pic === 7 ? 76 : 50}
                     radius={5}
@@ -300,7 +357,7 @@ export function Article() {
                       : photo.title,
                   ) + '　·　'
                 : ''}
-              {w.source}　·　{entry.date}
+              {isLocal ? copy.noteSource : w.source}　·　{entry.date}
             </Text>
             <Text
               selectable

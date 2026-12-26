@@ -17,7 +17,7 @@ import Animated, {
 import { router } from 'expo-router'
 import { Heart, Offline } from '@/ui/icons'
 import { favorite, useLibrary, type Entry, updateHistory } from '@/data/library'
-import { c, Icon, Page, Head, Empty, Button } from '@/ui'
+import { Icon, Page, Head, Empty, Button, useTheme } from '@/ui'
 import { dialog, toast } from '@/ui/Overlay'
 import { w } from '@/ui/words'
 
@@ -64,6 +64,7 @@ export async function clearHistory() {
  * 仅在 SQLite 写入成功后再触发视觉状态、弹簧跃动与全局 Toast，写入失败时维持原状并提示重试。
  */
 export function Like({ kind, id, dark = false }: Entry & { dark?: boolean }) {
+  const { colors } = useTheme()
   const liked = useLibrary().favorites.some(
     (x) => x.kind === kind && x.id === id,
   )
@@ -82,8 +83,8 @@ export function Like({ kind, id, dark = false }: Entry & { dark?: boolean }) {
           solid={liked}
           selected={liked}
           surface={dark}
-          dark={dark}
-          color={liked ? (dark ? c.lime : c.green) : dark ? c.white : c.ink}
+          dark={dark || undefined}
+          color={liked ? (dark ? colors.lime : colors.green) : dark ? '#FFFFFF' : colors.ink}
           onPress={() => {
             if (!favorite({ kind, id }, !liked)) {
               toast.show({ title: w.writeError, tone: 'error' })

@@ -11,7 +11,7 @@ import { TextInput, Text, View } from 'react-native'
 import { usePreventRemove } from 'expo-router'
 import { validFeedback } from '@/data/rules'
 import { mockSubmission } from '@/data/scenarios'
-import { s, c, Page, Head, Button, Card, Badge } from '@/ui'
+import { Page, Head, Button, Card, Badge, useTheme } from '@/ui'
 import { Check } from '@/ui/icons'
 import { dialog, toast } from '@/ui/Overlay'
 import { w } from '@/ui/words'
@@ -19,6 +19,7 @@ import { back } from '../library/shared'
 import { ScenarioNotice } from '../Scenarios'
 
 export default function Feedback() {
+  const { colors: c, styles: s } = useTheme()
   const [body, setBody] = useState('')
   const [email, setEmail] = useState('')
   const [focusField, setFocusField] = useState<'body' | 'email' | null>(null)

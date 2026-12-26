@@ -79,3 +79,7 @@ export const Offline = icon('Offline')
 
 export const MusicNotes = icon('MusicNotes')
 export const ChannelList = icon('List')
+export const Plus = icon('Plus')
+export const Edit = icon('Edit')
+export const Upload = icon('Upload')
+export const SunMoon = icon('SunMoon')

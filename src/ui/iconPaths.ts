@@ -137,6 +137,18 @@ export const shapes = {
   "Offline": {
     "line": "M2.8 3 21.2 21M2 8.5q1.1-1.1 2.7-1.85M8.5 5.2Q16 3.45 22 8.5M5.6 12.15Q7 10.8 9 10.4m5.4-.5q2.3.65 4 2.25M9.1 15.5q2.9-2.2 5.8 0",
     "ink": "M10.7 19.15a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0Z"
+  },
+  "Plus": {
+    "line": "M12 4.5v15M4.5 12h15"
+  },
+  "Edit": {
+    "line": "M4 20h4.2l10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 17 4 20Zm10.5-12.5 3 3M13.5 20H20"
+  },
+  "Upload": {
+    "line": "M12 15.5V3.5m-4.8 4.8 4.8-4.8 4.8 4.8M3.5 15.5v2.8Q3.5 21 6.2 21h11.6q2.7 0 2.7-2.7v-2.8"
+  },
+  "SunMoon": {
+    "line": "M12 3a9 9 0 1 0 9 9 6.5 6.5 0 0 1-9-9Z"
   }
 } satisfies Record<string, Shape>
 export type IconName=keyof typeof shapes

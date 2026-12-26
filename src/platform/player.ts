@@ -14,6 +14,13 @@ import type { AudioPlayer } from 'expo-audio'
 import { create } from 'zustand'
 import { scenario, subscribeScenario } from '@/data/scenarios'
 import { tracks } from '@/data/catalog'
+import {
+  allTracks,
+  findTrack,
+  isLocalTrack,
+  updateLocalTrackDuration,
+  type PlayableTrack,
+} from '@/data/localTracks'
 import { value, persist } from '@/data/library'
 import { advance, type Order } from '@/data/rules'
 
@@ -45,12 +52,13 @@ function restore(): State {
   }
   try {
     const v = JSON.parse(value('session') ?? 'null')
+    const catalogTracks = allTracks()
     if (
       v &&
       Array.isArray(v.ids) &&
-      v.ids.length <= tracks.length &&
+      v.ids.length <= catalogTracks.length &&
       new Set(v.ids).size === v.ids.length &&
-      v.ids.every((id: unknown) => tracks.some((t) => t.id === id)) &&
+      v.ids.every((id: unknown) => catalogTracks.some((t) => t.id === id)) &&
       Number.isInteger(v.index) &&
       v.ids[v.index] &&
       [0, 1, 2].includes(v.mode) &&
@@ -73,8 +81,8 @@ function restore(): State {
 }
 export const useSession = create<State>(() => restore())
 const { getState: get, setState: set } = useSession
-export function current(state: State) {
-  return tracks.find((t) => t.id === state.ids[state.order.index])
+export function current(state: State): PlayableTrack | undefined {
+  return findTrack(state.ids[state.order.index])
 }
 let foreground = AppState.currentState === 'active'
 let deadline: ReturnType<typeof setTimeout> | undefined
@@ -159,12 +167,18 @@ async function loadAudio(): Promise<typeof import('expo-audio')> {
 }
 
 /**
- * 优先将本地打包音频解析为磁盘 file:// 地址，避免 iOS 开发包依赖 Metro HTTP 持续流播。
- * Android 独立包原生资源（file:///android_res/ 或无 localUri）回落原始资源 ID，交由 ExpoAudio 直接读取 res/raw。
+ * 解析内置或本地导入曲目的播放源：
+ * - 本地导入曲目直接返回其持久化磁盘 file:// URI；
+ * - 内置打包音频优先解析为磁盘 file:// 地址，避免 iOS 开发包依赖 Metro HTTP 持续流播；
+ * - Android 独立包原生资源（file:///android_res/ 或无 localUri）回落原始资源 ID。
  */
 async function resolveTrackSource(
-  file: number,
+  track: PlayableTrack,
 ): Promise<number | { uri: string }> {
+  if (isLocalTrack(track)) {
+    return { uri: track.uri }
+  }
+  const file = track.file
   if (typeof file !== 'number') return file
   try {
     const asset = await Asset.fromModule(file).downloadAsync()
@@ -212,7 +226,7 @@ async function start(position = 0, failedCount = 0) {
     // 仅在用户触发播放时解析原生模块与本地资源。首次加载完成前可能已切歌或离开前台。
     const [audio, source] = await Promise.all([
       loadAudio(),
-      resolveTrackSource(t.file),
+      resolveTrackSource(t),
     ])
     if (token !== generation || !foreground) return
     await audio.setAudioModeAsync({
@@ -248,7 +262,7 @@ async function start(position = 0, failedCount = 0) {
         if (Platform.OS !== 'android') {
           p.setActiveForLockScreen(true, {
             title: t.title,
-            artist: 'FunOnline',
+            artist: t.artist ?? 'FunOnline',
           })
         }
         clearTimeout(deadline)
@@ -285,6 +299,9 @@ async function start(position = 0, failedCount = 0) {
         Number.isFinite(status.duration) && status.duration > 0
           ? status.duration
           : before.duration
+      if (isLocalTrack(t) && duration > 0 && t.seconds <= 0) {
+        updateLocalTrackDuration(t.id, duration)
+      }
       const position =
         Number.isFinite(status.currentTime) && status.currentTime >= 0
           ? status.currentTime
@@ -323,14 +340,61 @@ export function clearRecentSongs() {
 }
 
 function validQueue(ids: string[], index: number) {
+  const catalogTracks = allTracks()
   return (
     Number.isInteger(index) &&
     index >= 0 &&
     index < ids.length &&
-    ids.length <= tracks.length &&
+    ids.length <= Math.max(tracks.length, catalogTracks.length) &&
     new Set(ids).size === ids.length &&
-    ids.every((id) => tracks.some((t) => t.id === id))
+    ids.every((id) => catalogTracks.some((t) => t.id === id))
   )
+}
+
+/** 移除已被删除的本地曲目，防止队列或最近收听残留失效项。 */
+export function purgeTrackFromSession(id: string) {
+  const state = get()
+  const nextRecent = state.recent.filter((item) => item !== id)
+  if (!state.ids.includes(id)) {
+    if (nextRecent.length !== state.recent.length) set({ recent: nextRecent })
+    return
+  }
+  const activeId = state.ids[state.order.index]
+  const nextIds = state.ids.filter((item) => item !== id)
+  if (!nextIds.length) {
+    dispose()
+    set({
+      ids: [],
+      recent: nextRecent,
+      order: blank(0),
+      position: 0,
+      duration: 0,
+      playing: false,
+      loading: false,
+      failed: false,
+      dismissed: true,
+    })
+    checkpoint()
+    return
+  }
+  if (activeId === id) {
+    dispose()
+    set({
+      ids: nextIds,
+      recent: nextRecent,
+      order: blank(Math.min(state.order.index, nextIds.length - 1)),
+      position: 0,
+      duration: 0,
+      playing: false,
+      loading: false,
+      failed: false,
+    })
+    checkpoint()
+    return
+  }
+  const nextIndex = Math.max(0, nextIds.indexOf(activeId))
+  set({ ids: nextIds, recent: nextRecent, order: blank(nextIndex) })
+  checkpoint()
 }
 
 /** 看封面或阅读伴听页时预备曲目，不接管已有播放会话，也不加载音频。 */

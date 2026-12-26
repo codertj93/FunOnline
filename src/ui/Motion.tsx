@@ -26,6 +26,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 import { tapLight, tapSelection } from './haptics'
+import { useTheme } from './theme'
 
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1)
 const PRESS_SPRING = {
@@ -45,8 +46,8 @@ const INDICATOR_SPRING = {
  */
 export function EditorialLoader({
   size = 24,
-  color = '#AC3917',
-  trackColor = 'rgba(17, 86, 67, 0.16)',
+  color,
+  trackColor,
   label,
 }: {
   size?: number
@@ -54,6 +55,11 @@ export function EditorialLoader({
   trackColor?: string
   label?: string
 }) {
+  const { colors, isDark } = useTheme()
+  const activeColor = color ?? colors.green
+  const activeTrack =
+    trackColor ??
+    (isDark ? 'rgba(255, 153, 101, 0.22)' : 'rgba(172, 57, 23, 0.16)')
   const reduced = useReducedMotion()
   const rotation = useSharedValue(0)
   const pulse = useSharedValue(1)
@@ -109,7 +115,7 @@ export function EditorialLoader({
             height: size,
             borderRadius: size / 2,
             borderWidth: stroke,
-            borderColor: trackColor,
+            borderColor: activeTrack,
           }}
         />
         <Animated.View
@@ -120,15 +126,15 @@ export function EditorialLoader({
               borderRadius: size / 2,
               borderWidth: stroke,
               borderColor: 'transparent',
-              borderTopColor: color,
-              borderRightColor: color,
+              borderTopColor: activeColor,
+              borderRightColor: activeColor,
             },
             ringStyle,
           ]}
         />
       </View>
       {label ? (
-        <Text style={{ fontSize: 14, color, fontWeight: '500' }}>{label}</Text>
+        <Text style={{ fontSize: 14, color: activeColor, fontWeight: '500' }}>{label}</Text>
       ) : null}
     </View>
   )
@@ -149,6 +155,7 @@ export function ShimmerBox({
   radius?: number
   style?: StyleProp<ViewStyle>
 }) {
+  const { colors } = useTheme()
   const reduced = useReducedMotion()
   const opacity = useSharedValue(0.62)
 
@@ -180,7 +187,7 @@ export function ShimmerBox({
           width,
           borderRadius: radius,
           borderCurve: 'continuous',
-          backgroundColor: '#E6E3D9',
+          backgroundColor: colors.shimmer,
         },
         style,
         animStyle,
@@ -292,13 +299,15 @@ export function SlidingSegments({
   items,
   active,
   select,
-  dark = false,
+  dark,
 }: {
   items: string[]
   active: number
   select: (index: number) => void
   dark?: boolean
 }) {
+  const { isDark } = useTheme()
+  const night = dark ?? isDark
   const layouts = useRef<Record<number, { x: number; width: number }>>({})
   const [measured, setMeasured] = useState(false)
   const pillX = useSharedValue(0)
@@ -358,7 +367,7 @@ export function SlidingSegments({
             left: 0,
             borderRadius: 11,
             borderCurve: 'continuous',
-            backgroundColor: dark ? '#ffac80' : '#c94923',
+            backgroundColor: night ? '#ffac80' : '#c94923',
           },
           indicatorStyle,
         ]}
@@ -391,10 +400,12 @@ export function SlidingSegments({
                 lineHeight: 20,
                 fontWeight: chosen ? '700' : '500',
                 color: chosen
-                  ? (dark?'#ffffff':'#201f1b')
-                  : dark
-                    ? 'rgba(255,255,255,0.72)'
-                    : '#65605a',
+                  ? night
+                    ? '#F3EFE8'
+                    : '#201F1B'
+                  : night
+                    ? 'rgba(243,239,232,0.68)'
+                    : '#65605A',
               }}
             >
               {label}

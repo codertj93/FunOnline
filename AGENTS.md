@@ -15,7 +15,7 @@
 代码注释规范：所有新建或重构的源码模块必须包含清晰的中文模块头注释，关键导出函数、组件、状态机、并发/代次保护、平台差异处理及非显而易见的边界条件必须补齐精炼准确的注释（解释“为什么”与约束条件，避免无意义复述代码）。
 双端启动验证规范：每次涉及功能、UI、路由或原生依赖的编码完成后，除运行类型检查、Lint、单测与 `expo-doctor` 外，必须执行实际工程编译与 iOS / Android 模拟器启动验证，并核查首屏及改动页面无红屏、无白屏、无控制台报错后方可宣布完成。
 iOS 26 与双端视觉规范：iOS 26+ 悬浮底栏、顶栏圆钮及浮层控件通过 `src/ui/Glass.tsx`（`expo-glass-effect` + `expo-blur`）实现原生液态玻璃折射，必须同时守卫 `isLiquidGlassAvailable()`、`isGlassEffectAPIAvailable()` 与系统「降低透明度」，且禁止在 `GlassView` 上设置 `overflow: 'hidden'` 或对其父容器做 `opacity` 动画；Android 保持一致悬浮胶囊语义并通过显式 `overflow: 'hidden'` 规避 Fabric 圆角缓存丢失。所有 Tab 页底部滚动留白统一通过 `useFloatingClearance()` 动态计算。
-README 与提交前规范：每次提交或推送代码前，必须核查并同步更新 `README.md`（功能说明、技术架构、版本号、Metro/双端启动步骤、`.command` 脚本入口及实机截图链接），确保内容精简、最新、准确且零断链；执行 `scripts/dev/提交前全量校验.command`（或等效命令）确认零敏感文件与零构建产物泄漏，提交信息清晰克制。
+README 与提交前规范：每次提交或推送代码前，必须核查并同步更新 `README.md`（功能说明、技术架构、版本号、Metro/双端启动步骤、`.command` 脚本入口及实机截图链接），确保内容精简、最新、准确且零断链；每次将客户端有效代码变更推送至 Git 远端前，必须确认当前对外分发的 Android 预览 APK（及蒲公英分发版本与 `README.md` 下载信息）已同步为最新构建（详见 `docs/skills/funonline-release/SKILL.md`）；执行 `scripts/dev/提交前全量校验.command`（或等效命令）确认零敏感文件与零构建产物泄漏，提交信息清晰克制。
 不得据此文件自行执行未授权的推送、上线、发通知或使用生产凭据。
 
 ## 第五版产品交互基线

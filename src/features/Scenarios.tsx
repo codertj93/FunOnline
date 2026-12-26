@@ -12,7 +12,7 @@ import {
   scenario,
   subscribeScenario,
 } from '@/data/scenarios'
-import { c, s, Page, Head, Tap, Button, Card, Badge } from '@/ui'
+import { Page, Head, Tap, Button, Card, Badge, useTheme } from '@/ui'
 import { Check, Offline, Retry } from '@/ui/icons'
 import { EditorialLoader, FeedSkeleton } from '@/ui/Motion'
 import { toast } from '@/ui/Overlay'
@@ -28,6 +28,7 @@ export const useScenario = () =>
  * 当模式为 normal 时不占任何布局高度；加载态渲染自定义呼吸骨架屏与双弧 Loader。
  */
 export function ScenarioNotice() {
+  const { colors: c, styles: s } = useTheme()
   const mode = useScenario()
   if (mode === 'normal') return null
   return (
@@ -64,6 +65,7 @@ export function ScenarioNotice() {
 
 /** 内测状态选择页（/library/scenarios） */
 export default function Scenarios() {
+  const { colors: c, styles: s } = useTheme()
   const mode = useScenario()
   return (
     <Page>

@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   Close,
+  Edit,
   SkipForward,
   SkipBack,
   Play,
@@ -19,12 +20,26 @@ import {
   Repeat,
   RepeatOne,
   Shuffle,
+  Trash,
+  Upload,
   Wave,
   Retry,
   MusicNotes,
 } from '@/ui/icons'
 import { art, lists, tracks, useCatalog } from '@/data/catalog'
+import {
+  findTrack,
+  formatFileSize,
+  isLocalTrack,
+  updateLocalTrackMeta,
+  useLocalTracks,
+  type LocalTrack,
+} from '@/data/localTracks'
 import { noFeed, selectScenario } from '@/data/scenarios'
+import {
+  deleteLocalAudioTrack,
+  importLocalAudioFiles,
+} from '@/platform/importAudio'
 import {
   useSession,
   play,
@@ -35,6 +50,7 @@ import {
   dismiss,
   current,
   prepare,
+  purgeTrackFromSession,
   useRecentSongs,
 } from '@/platform/player'
 import {
@@ -42,17 +58,21 @@ import {
   c,
   Head,
   HomeBar,
+  Button,
   Tap,
   Icon,
   Segments,
   Empty,
   Card,
   Badge,
+  TextField,
+  useTheme,
 } from '@/ui'
 import { Feed, useScrollAnchor } from '@/ui/Feed'
 import { tapSelection } from '@/ui/haptics'
 import { LiquidSurface } from '@/ui/Glass'
 import { EditorialLoader, SpinningDisc, SpringPressable } from '@/ui/Motion'
+import { dialog, toast } from '@/ui/Overlay'
 import { Turntable } from '@/ui/Turntable'
 import { DiscFace, Record as RecordArtwork, Sleeve } from '@/ui/Record'
 import { w } from '@/ui/words'
@@ -74,12 +94,18 @@ const allSongs = [
   ...tracks.map((t) => t.id).filter((id) => !editionTracks.includes(id)),
 ]
 
-/** 推荐、曲库与最近收听保有独立滚动位置。只在点选曲目时建立队列，听过一首歌不重排当前快照。 */
+/** 推荐、曲库、本地音乐与最近收听保有独立滚动位置。支持双端本地音频导入、元数据编辑与无抖动切段。 */
 export function Music() {
+  const { colors, styles: ts } = useTheme()
   const [index, set] = useState(0)
+  const [importing, setImporting] = useState(false)
+  const [editingTrack, setEditingTrack] = useState<LocalTrack | null>(null)
+  const [editTitle, setEditTitle] = useState('')
+  const [editArtist, setEditArtist] = useState('')
   const mode = useScenario()
   const anchor = useScrollAnchor(index)
   const q = useCatalog('lists')
+  const localTracks = useLocalTracks()
   const history = useRecentSongs()
   const active = useSession((state) =>
     state.dismissed ? undefined : current(state),
@@ -87,161 +113,329 @@ export function Music() {
   const playing = useSession((state) => state.playing)
   const issue = useIssueIndex()
   const featured = tracks.find((t) => t.id === editionTracks[issue])
-  const ids = index === 0 ? editionTracks : index === 1 ? allSongs : history
-  const empty = noFeed(mode)
+  const localIds = localTracks.map((t) => t.id)
+  const combinedSongs = [...localIds, ...allSongs]
+  const ids =
+    index === 0
+      ? editionTracks
+      : index === 1
+        ? combinedSongs
+        : index === 2
+          ? localIds
+          : history
+  const empty = index !== 2 && noFeed(mode)
   const interrupted = mode === 'audio'
   const { fontScale } = usePane()
   const title = editionCopy.covers[issue]
+
   function listen(i: number) {
     play(ids, i)
     router.push('/player')
   }
+
+  async function handleImport() {
+    if (importing) return
+    setImporting(true)
+    try {
+      const res = await importLocalAudioFiles()
+      if (res.canceled) return
+      const skipped = res.duplicates + res.rejected + res.failed
+      if (res.imported.length > 0) {
+        set(2)
+        toast.show({
+          title:
+            skipped > 0
+              ? copy.importPartial(res.imported.length, skipped)
+              : copy.importSuccess(res.imported.length),
+          tone: 'success',
+        })
+      } else if (res.duplicates > 0) {
+        toast.show({ title: copy.importDuplicate, tone: 'info' })
+      } else if (res.rejected > 0) {
+        toast.show({ title: copy.importUnsupported, tone: 'error' })
+      } else {
+        toast.show({ title: copy.importError, tone: 'error' })
+      }
+    } catch {
+      toast.show({ title: copy.importError, tone: 'error' })
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  async function handleDeleteLocal(track: LocalTrack) {
+    const confirmed = await dialog.confirm({
+      title: copy.deleteTrackTitle,
+      message: copy.deleteTrackMessage(track.title),
+      confirmLabel: w.remove,
+      cancelLabel: w.cancel,
+      destructive: true,
+    })
+    if (!confirmed) return
+    purgeTrackFromSession(track.id)
+    if (await deleteLocalAudioTrack(track.id)) {
+      if (editingTrack?.id === track.id) setEditingTrack(null)
+      toast.show({ title: copy.deleteTrackDone, tone: 'info' })
+    }
+  }
+
+  function startEdit(track: LocalTrack) {
+    setEditingTrack(track)
+    setEditTitle(track.title)
+    setEditArtist(track.artist)
+  }
+
+  function saveEdit() {
+    if (!editingTrack) return
+    if (!updateLocalTrackMeta(editingTrack.id, { title: editTitle, artist: editArtist })) {
+      return
+    }
+    setEditingTrack(null)
+    toast.show({ title: copy.metaUpdated, tone: 'success' })
+  }
+
   return (
-    <SegmentSwipe count={copy.tabs.length} index={index} onChange={set}>
-      <Feed<string>
-        navigation={
-          <HomeBar
-            title={w.tabs[2]}
-            action={
+    <Feed<string>
+      swipe={{ index, count: copy.tabs.length, onChange: set }}
+      navigation={
+        <HomeBar
+          title={w.tabs[2]}
+          action={
+            <View style={ts.row}>
+              <Icon
+                icon={Upload}
+                surface
+                disabled={importing}
+                label={copy.importTitle}
+                onPress={() => void handleImport()}
+              />
               <Icon
                 icon={QueueIcon}
                 surface
                 label={copy.queue}
                 onPress={() => router.push('/queue')}
               />
-            }
-          >
-            <Segments active={index} items={copy.tabs} select={set} />
-          </HomeBar>
-        }
-        items={empty ? [] : index === 0 ? ids.slice(0, 4) : ids}
-        keyOf={(id) => id}
-        gap={0}
-        anchor={anchor}
-        refresh={q.refetch}
-        loading={q.isFetching}
-        render={(id, i) => {
-          const t = tracks.find((t) => t.id === id)
-          if (!t) return null
-          const selected = active?.id === id
-          const caption = selected
-            ? playing
-              ? w.now
-              : w.paused
-            : (t.artist ?? w.artist)
-          return (
-            <View style={[s.row, s.rule, { paddingVertical: 11 }]}>
-              <Tap
-                label={w.play + ' ' + t.title + ' ' + caption}
-                disabled={interrupted}
-                onPress={() => listen(i)}
-                style={[s.row, { flex: 1, gap: 13, minHeight: 52 }]}
+            </View>
+          }
+        >
+          <Segments active={index} items={copy.tabs} select={set} />
+        </HomeBar>
+      }
+      items={empty ? [] : index === 0 ? ids.slice(0, 4) : ids}
+      keyOf={(id) => id}
+      gap={0}
+      anchor={anchor}
+      refresh={index === 2 ? undefined : q.refetch}
+      loading={index !== 2 && q.isFetching}
+      render={(id, i) => {
+        const t = findTrack(id)
+        if (!t) return null
+        const local = isLocalTrack(t)
+        const selected = active?.id === id
+        const metaParts = [
+          selected ? (playing ? w.now : w.paused) : (t.artist ?? w.artist),
+          t.seconds > 0 ? time(t.seconds) : local ? t.format : '0:00',
+          local && t.sizeBytes > 0 ? formatFileSize(t.sizeBytes) : '',
+        ].filter(Boolean)
+        return (
+          <View style={[ts.row, ts.rule, { paddingVertical: 11 }]}>
+            <Tap
+              label={w.play + ' ' + t.title + ' ' + metaParts.join(' ')}
+              disabled={interrupted}
+              onPress={() => listen(i)}
+              style={[ts.row, { flex: 1, gap: 13, minHeight: 52 }]}
+            >
+              <View
+                style={{
+                  width: 56,
+                  borderRadius: 28,
+                  overflow: 'hidden',
+                  backgroundColor: colors.dark,
+                  padding: 4,
+                }}
               >
-                <View
-                  style={{
-                    width: 56,
-                    borderRadius: 28,
-                    overflow: 'hidden',
-                    backgroundColor: c.dark,
-                    padding: 4,
-                  }}
-                >
-                  <View style={{ borderRadius: 24, overflow: 'hidden' }}>
-                    <Sleeve id={id} src={art[t.pic]} />
-                  </View>
+                <View style={{ borderRadius: 24, overflow: 'hidden' }}>
+                  <Sleeve id={id} src={art[t.pic % art.length]} />
                 </View>
-                <View style={{ flex: 1, gap: 3 }}>
-                  <Text style={[s.label, selected && { color: c.green }]}>
+              </View>
+              <View style={{ flex: 1, gap: 3 }}>
+                <View style={[ts.row, { gap: 6 }]}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      ts.label,
+                      { flexShrink: 1 },
+                      selected && { color: colors.green },
+                    ]}
+                  >
                     {t.title}
                   </Text>
-                  <Text style={s.caption}>
-                    {caption} · {time(t.seconds)}
-                  </Text>
+                  {local ? <Badge text={t.format} /> : null}
                 </View>
-              </Tap>
-              <Like kind="tracks" id={id} />
-            </View>
-          )
-        }}
-        footer={
-          !empty && index !== 2 ? (
-            <View style={{ gap: 14 }}>
-              <ArtistLinks offline={mode === 'offline'} />
-              <Text style={s.caption}>{w.pop.credit}</Text>
-              {index === 0 ? (
-                <>
-                  <Text style={s.section}>{copy.playlists}</Text>
-                  {(q.data ?? []).map((t) => (
-                    <Tap
-                      key={t.id}
-                      label={t.genre}
-                      style={[s.row, s.rule, { minHeight: 64, gap: 14 }]}
-                      onPress={() => playlist(t.id)}
-                    >
-                      <View style={{ width: 48 }}>
-                        <Sleeve id={t.id} src={art[t.pic]} />
-                      </View>
-                      <Text style={[s.label, { flex: 1 }]}>{t.genre}</Text>
-                      <Text style={s.caption}>{t.title}</Text>
-                    </Tap>
-                  ))}
-                </>
-              ) : null}
-            </View>
-          ) : null
-        }
-      >
-        <ScenarioNotice />
-        {!empty && index === 0 && featured ? (
-          <View style={{ gap: 16 }}>
-            <Tap
-              label={w.play + ' ' + featured.title}
-              disabled={interrupted}
-              style={[
-                s.row,
-                {
-                  gap: 20,
-                  paddingVertical: 14,
-                  flexDirection: fontScale > 1.5 ? 'column' : 'row',
-                },
-              ]}
-              onPress={() => listen(issue)}
-            >
-              <View style={{ width: '48%', maxWidth: 225 }}>
-                <RecordArtwork id={featured.id} src={art[featured.pic]} />
-              </View>
-              <View style={{ gap: 5, flexShrink: 1 }}>
-                <Text style={[s.eyebrow, { color: c.green }]}>
-                  VOL. {String(issue + 1).padStart(2, '0')}
+                <Text numberOfLines={1} style={ts.caption}>
+                  {metaParts.join(' · ')}
                 </Text>
-                <Text style={s.feature}>{title}</Text>
-                <Text style={s.caption}>{copy.issue}</Text>
-                <View style={[s.row, { gap: 6, marginTop: 5 }]}>
-                  <Play active size={15} color={c.green} />
-                  <Text style={[s.label, { color: c.green }]}>{w.play}</Text>
-                </View>
               </View>
             </Tap>
-            <View style={s.spread}>
-              <Text style={s.section}>{copy.collection}</Text>
-              <Tap
-                label={copy.tabs[1]}
-                onPress={() => set(1)}
-                style={[s.row, { gap: 4, minHeight: 44 }]}
-              >
-                <Text style={[s.label, { color: c.green }]}>
-                  {copy.all(allSongs.length)}
-                </Text>
-                <ChevronRight size={16} color={c.green} />
-              </Tap>
-            </View>
+            {local && index === 2 ? (
+              <View style={[ts.row, { gap: 0 }]}>
+                <Icon
+                  icon={Edit}
+                  size={18}
+                  color={colors.muted}
+                  label={copy.editTrackTitle}
+                  onPress={() => startEdit(t)}
+                />
+                <Icon
+                  icon={Trash}
+                  size={18}
+                  color={colors.muted}
+                  label={w.remove}
+                  onPress={() => void handleDeleteLocal(t)}
+                />
+              </View>
+            ) : (
+              <Like kind="tracks" id={id} />
+            )}
           </View>
-        ) : null}
-        {!empty && index === 2 && !history.length ? (
-          <Empty icon={MusicNotes} title={copy.historyEmpty} />
-        ) : null}
-      </Feed>
-    </SegmentSwipe>
+        )
+      }}
+      footer={
+        !empty && index < 2 ? (
+          <View style={{ gap: 14 }}>
+            <ArtistLinks offline={mode === 'offline'} />
+            <Text style={ts.caption}>{w.pop.credit}</Text>
+            {index === 0 ? (
+              <>
+                <Text style={ts.section}>{copy.playlists}</Text>
+                {(q.data ?? []).map((t) => (
+                  <Tap
+                    key={t.id}
+                    label={t.genre}
+                    style={[ts.row, ts.rule, { minHeight: 64, gap: 14 }]}
+                    onPress={() => playlist(t.id)}
+                  >
+                    <View style={{ width: 48 }}>
+                      <Sleeve id={t.id} src={art[t.pic]} />
+                    </View>
+                    <Text style={[ts.label, { flex: 1 }]}>{t.genre}</Text>
+                    <Text style={ts.caption}>{t.title}</Text>
+                  </Tap>
+                ))}
+              </>
+            ) : null}
+          </View>
+        ) : null
+      }
+    >
+      <ScenarioNotice />
+      {index === 2 ? (
+        <View style={{ gap: 12 }}>
+          <Card style={{ padding: 16, gap: 12 }}>
+            <View style={{ gap: 4 }}>
+              <Text style={ts.label}>{copy.importTitle}</Text>
+              <Text style={ts.caption}>{copy.importSubtitle}</Text>
+            </View>
+            <Button
+              icon={Upload}
+              loading={importing}
+              label={importing ? copy.importing : copy.importAction}
+              onPress={() => void handleImport()}
+            />
+          </Card>
+          {editingTrack ? (
+            <Card style={{ padding: 16, gap: 12 }}>
+              <Text style={ts.label}>{copy.editTrackTitle}</Text>
+              <TextField
+                label={copy.trackNameLabel}
+                value={editTitle}
+                onChangeText={setEditTitle}
+                maxLength={80}
+              />
+              <TextField
+                label={copy.trackArtistLabel}
+                value={editArtist}
+                onChangeText={setEditArtist}
+                maxLength={60}
+              />
+              <View style={[ts.row, { gap: 10 }]}>
+                <View style={{ flex: 1 }}>
+                  <Button
+                    soft
+                    label={w.cancel}
+                    onPress={() => setEditingTrack(null)}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Button
+                    label={copy.saveMeta}
+                    disabled={!editTitle.trim()}
+                    onPress={saveEdit}
+                  />
+                </View>
+              </View>
+            </Card>
+          ) : null}
+          {!localTracks.length ? (
+            <Empty
+              icon={MusicNotes}
+              title={copy.localEmpty}
+              body={copy.localEmptyBody}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      {!empty && index === 0 && featured ? (
+        <View style={{ gap: 16 }}>
+          <Tap
+            label={w.play + ' ' + featured.title}
+            disabled={interrupted}
+            style={[
+              ts.row,
+              {
+                gap: 20,
+                paddingVertical: 14,
+                flexDirection: fontScale > 1.5 ? 'column' : 'row',
+              },
+            ]}
+            onPress={() => listen(issue)}
+          >
+            <View style={{ width: '48%', maxWidth: 225 }}>
+              <RecordArtwork id={featured.id} src={art[featured.pic]} />
+            </View>
+            <View style={{ gap: 5, flexShrink: 1 }}>
+              <Text style={[ts.eyebrow, { color: colors.green }]}>
+                VOL. {String(issue + 1).padStart(2, '0')}
+              </Text>
+              <Text style={ts.feature}>{title}</Text>
+              <Text style={ts.caption}>{copy.issue}</Text>
+              <View style={[ts.row, { gap: 6, marginTop: 5 }]}>
+                <Play active size={15} color={colors.green} />
+                <Text style={[ts.label, { color: colors.green }]}>
+                  {w.play}
+                </Text>
+              </View>
+            </View>
+          </Tap>
+          <View style={ts.spread}>
+            <Text style={ts.section}>{copy.collection}</Text>
+            <Tap
+              label={copy.tabs[1]}
+              onPress={() => set(1)}
+              style={[ts.row, { gap: 4, minHeight: 44 }]}
+            >
+              <Text style={[ts.label, { color: colors.green }]}>
+                {copy.all(combinedSongs.length)}
+              </Text>
+              <ChevronRight size={16} color={colors.green} />
+            </Tap>
+          </View>
+        </View>
+      ) : null}
+      {!empty && index === 3 && !history.length ? (
+        <Empty icon={MusicNotes} title={copy.historyEmpty} />
+      ) : null}
+    </Feed>
   )
 }
 
@@ -253,6 +447,7 @@ export function Rows({
   ids: string[]
   children: ReactNode
 }) {
+  const { colors, styles: ts } = useTheme()
   const active = useSession((state) =>
     state.dismissed ? undefined : current(state),
   )
@@ -262,23 +457,23 @@ export function Rows({
       gap={0}
       keyOf={(id) => id}
       render={(id, i) => {
-        const t = tracks.find((x) => x.id === id)
+        const t = findTrack(id)
         const isCurrent = active?.id === id
         return (
           <View
             style={[
-              s.row,
-              s.rule,
+              ts.row,
+              ts.rule,
               {
                 paddingVertical: 10,
                 paddingHorizontal: 6,
-                backgroundColor: isCurrent ? c.soft : 'transparent',
+                backgroundColor: isCurrent ? colors.soft : 'transparent',
                 borderRadius: isCurrent ? 12 : 0,
               },
             ]}
           >
             <Tap
-              style={[s.row, { flex: 1, minHeight: 48, gap: 12 }]}
+              style={[ts.row, { flex: 1, minHeight: 48, gap: 12 }]}
               label={t?.title ?? w.missing}
               disabled={!t}
               onPress={() => {
@@ -288,11 +483,11 @@ export function Rows({
             >
               <Text
                 style={[
-                  s.note,
+                  ts.note,
                   {
                     width: 24,
                     textAlign: 'center',
-                    color: isCurrent ? c.green : c.muted,
+                    color: isCurrent ? colors.green : colors.muted,
                     fontWeight: isCurrent ? '700' : '400',
                   },
                 ]}
@@ -300,12 +495,17 @@ export function Rows({
                 {String(i + 1).padStart(2, '0')}
               </Text>
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={[s.label, { color: isCurrent ? c.green : c.ink }]}>
+                <Text
+                  style={[
+                    ts.label,
+                    { color: isCurrent ? colors.green : colors.ink },
+                  ]}
+                >
                   {t?.title ?? w.missing}
                 </Text>
-                <Text style={s.caption}>{t?.artist ?? w.artist}</Text>
+                <Text style={ts.caption}>{t?.artist ?? w.artist}</Text>
               </View>
-              {isCurrent ? <Wave size={20} color={c.green} /> : null}
+              {isCurrent ? <Wave size={20} color={colors.green} /> : null}
             </Tap>
             <Like id={id} kind="tracks" />
           </View>
@@ -319,6 +519,7 @@ export function Rows({
 
 /** 歌单详情页（/music/playlist/[id]） */
 export function Playlist() {
+  const { colors, styles: ts } = useTheme()
   const { id } = useLocalSearchParams<{ id: string }>()
   const list = lists.find((x) => x.id === id)
   if (!list) return <Gone />
@@ -331,8 +532,10 @@ export function Playlist() {
         </View>
         <View style={{ alignItems: 'center', gap: 6 }}>
           <Badge text={list.genre} />
-          <Text style={[s.feature, { textAlign: 'center' }]}>{list.title}</Text>
-          <Text style={[s.caption, { textAlign: 'center' }]}>
+          <Text style={[ts.feature, { textAlign: 'center' }]}>
+            {list.title}
+          </Text>
+          <Text style={[ts.caption, { textAlign: 'center' }]}>
             {w.artist}　·　{list.ids.length} {w.count}
           </Text>
         </View>
@@ -350,11 +553,11 @@ export function Playlist() {
             minHeight: 46,
             paddingHorizontal: 24,
             borderRadius: 999,
-            backgroundColor: c.green,
+            backgroundColor: colors.green,
           }}
         >
-          <Play size={16} color={c.white} active />
-          <Text style={[s.label, { color: c.white, fontSize: 15 }]}>
+          <Play size={16} color={colors.onPrimary} active />
+          <Text style={[ts.label, { color: colors.onPrimary, fontSize: 15 }]}>
             {w.playAll}
           </Text>
         </SpringPressable>
@@ -440,6 +643,7 @@ function MiniProgressBar() {
 
 /** 全局唯一迷你播放条（仅在一级首页展示，支持主动关闭并停止当前播放） */
 export function Mini() {
+  useLocalTracks()
   const { width, fontScale, height } = usePane()
   const compact = width < 360 || fontScale >= 1.4 || height < 480
   const scenarioMode = useScenario()
@@ -509,7 +713,7 @@ export function Mini() {
                   active={playing && !failed && !loading}
                   style={{ width: 40 }}
                 >
-                  <DiscFace compact id={t.id} src={art[t.pic]} />
+                  <DiscFace compact id={t.id} src={art[t.pic % art.length]} />
                 </SpinningDisc>
               ) : null}
               <View style={{ flex: 1, gap: 2 }}>
@@ -645,6 +849,7 @@ function Progress() {
 
 /** 全屏沉浸音乐播放器（/player） */
 export function Player() {
+  useLocalTracks()
   const t = useSession(current)
   const playing = useSession((s) => s.playing)
   const loading = useSession((s) => s.loading)
@@ -662,7 +867,7 @@ export function Player() {
   // 单曲和随机没有确定的下一首，避免把列表中的下一行误报成下一首。
   const next =
     mode === 0 && ids.length > 1
-      ? tracks.find((track) => track.id === ids[(index + 1) % ids.length])
+      ? findTrack(ids[(index + 1) % ids.length])
       : undefined
   const gutter = width < 360 ? 18 : 24
   useLayoutEffect(() => {
@@ -694,7 +899,7 @@ export function Player() {
         <View style={{ flex: 1, justifyContent: 'center' }}>
           <Turntable
             id={t.id}
-            src={art[t.pic]}
+            src={art[t.pic % art.length]}
             active={playing && !failed && !loading}
             diameter={diameter}
           />
