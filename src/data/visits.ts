@@ -4,7 +4,7 @@
  */
 import { create } from 'zustand'
 import { persist, value } from '@/data/library'
-import { allowedURL, validId } from '@/data/rules'
+import { allowedURL, matchesStoredAudiusId, contentKey, validId } from '@/data/rules'
 import { htmlToPlainText } from '@/data/rss'
 import { recordFault } from '@/platform/diagnostics'
 import type { CatalogArticle, CatalogPhoto } from './liveSources'
@@ -71,7 +71,7 @@ function visit(kind: Visit['kind'], id: string, item: unknown): Visit {
 
 function song(id: string, item: unknown): Song {
   if (!isRow(item) || item.isRemote !== true || item.id !== id ||
-      !validId(item.audiusId) || id !== 'live_audius_' + item.audiusId ||
+      typeof item.audiusId !== 'string' || !matchesStoredAudiusId(id, item.audiusId) ||
       !text(item.title)) return { id }
   return { id, track: {
     id, audiusId: item.audiusId, isRemote: true, title: text(item.title),
@@ -92,7 +92,7 @@ function restore(): History {
     const seen = new Set<string>()
     for (const row of Array.isArray(data.visits) ? data.visits : []) {
       if (!isRow(row) || !validId(row.id) || (row.kind !== 'photo' && row.kind !== 'article')) continue
-      const key = row.kind + ':' + row.id
+      const key = contentKey(row.kind, row.id)
       if (seen.has(key)) continue
       seen.add(key)
       result.visits.push(visit(row.kind, row.id, row[row.kind]))

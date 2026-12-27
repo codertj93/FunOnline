@@ -4,7 +4,8 @@
  * - back：安全返回（冷启深链无历史栈时回退首页）；
  * - Gone：410 撤稿或无效深链占位页；
  * - clearHistory：通过自定义底部确认弹框清空本机搜索记录；
- * - Like：带 UI 线程弹簧微跃动画、触感与全局 Toast 播报的收藏心形控件。
+ * - Like：带 UI 线程弹簧微跃动画、触感与全局 Toast 播报的收藏心形控件；
+ *   支持传入局部纸张主题（paperTheme: 'white' | 'warm' | 'night'），确保深色 App 下的暖纸/素白阅读页与伴读队列心形对比度 ≥ 4.5:1（PV01）。
  */
 import { View } from 'react-native'
 import Animated, {
@@ -21,6 +22,15 @@ import { rememberRemoteFavorite } from '@/data/live'
 import { Icon, Page, Head, Empty, Button, useTheme } from '@/ui'
 import { dialog, toast } from '@/ui/Overlay'
 import { w } from '@/ui/words'
+
+/** 局部纸面主题前景与强调色表，独立于全局暗色模式，防止浅/暖底取到浅色 ink（PV01）。 */
+const PAPER_LIKE_COLORS = {
+  white: { idle: '#201F1B', active: '#A53714', darkSurface: false },
+  warm: { idle: '#342516', active: '#933216', darkSurface: false },
+  night: { idle: '#EEEAE1', active: '#FFA47A', darkSurface: true },
+} as const
+
+export type LikePaperTheme = keyof typeof PAPER_LIKE_COLORS
 
 /** 安全返回：存在栈历史则退回，否则回到壁纸首页避免深链卡死 */
 export function back() {
@@ -64,7 +74,12 @@ export async function clearHistory() {
  * 通用收藏按钮（Like）
  * 仅在 SQLite 写入成功后再触发视觉状态、弹簧跃动与全局 Toast，写入失败时维持原状并提示重试。
  */
-export function Like({ kind, id, dark = false }: Entry & { dark?: boolean }) {
+export function Like({
+  kind,
+  id,
+  dark = false,
+  paperTheme,
+}: Entry & { dark?: boolean; paperTheme?: LikePaperTheme }) {
   const { colors } = useTheme()
   const liked = useLibrary().favorites.some(
     (x) => x.kind === kind && x.id === id,
@@ -75,6 +90,20 @@ export function Like({ kind, id, dark = false }: Entry & { dark?: boolean }) {
     transform: [{ scale: pop.get() }],
   }))
 
+  const paperTokens = paperTheme ? PAPER_LIKE_COLORS[paperTheme] : undefined
+  const useDarkSurface = paperTokens ? false : dark
+  const iconColor = paperTokens
+    ? liked
+      ? paperTokens.active
+      : paperTokens.idle
+    : liked
+      ? dark
+        ? colors.lime
+        : colors.green
+      : dark
+        ? '#FFFFFF'
+        : colors.ink
+
   return (
     <View style={{ alignItems: 'center', width: 48 }}>
       <Animated.View style={animStyle}>
@@ -83,16 +112,18 @@ export function Like({ kind, id, dark = false }: Entry & { dark?: boolean }) {
           icon={Heart}
           solid={liked}
           selected={liked}
-          surface={dark}
-          dark={dark || undefined}
-          color={liked ? (dark ? colors.lime : colors.green) : dark ? '#FFFFFF' : colors.ink}
+          surface={useDarkSurface}
+          dark={useDarkSurface ? true : undefined}
+          color={iconColor}
           onPress={() => {
             if (!favorite({ kind, id }, !liked)) {
               toast.show({ title: w.writeError, tone: 'error' })
               return
             }
+            let snapshotFailed = false
             if (!liked) {
-              rememberRemoteFavorite(kind, id)
+              const snapOk: unknown = rememberRemoteFavorite(kind, id)
+              if (snapOk === false) snapshotFailed = true
               pop.set(
                 withSequence(
                   withSpring(1.26, {
@@ -109,8 +140,12 @@ export function Like({ kind, id, dark = false }: Entry & { dark?: boolean }) {
               )
             }
             toast.show({
-              title: liked ? w.removed : w.liked,
-              tone: liked ? 'info' : 'success',
+              title: liked
+                ? w.removed
+                : snapshotFailed
+                  ? w.snapshotSaveWarn
+                  : w.liked,
+              tone: liked ? 'info' : snapshotFailed ? 'info' : 'success',
               duration: 1800,
             })
           }}

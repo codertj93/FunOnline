@@ -11,6 +11,7 @@
  *    - 点击顶部 Segment 标签或外部按钮阶段（isUserScrollSV = 0）：同时触发原生 scrollTo 与 UI 线程 withTiming(target)，
  *      保证无论 iOS/Android 程序化滚动是否完整派发 onScroll，顶部标题与橙色指示条都 100% 丝滑落位。
  */
+import { useMotionRestriction } from './motionPreference'
 import {
   useCallback,
   useEffect,
@@ -33,7 +34,6 @@ import Animated, {
   Easing,
   cancelAnimation,
   useAnimatedScrollHandler,
-  useReducedMotion,
   useSharedValue,
   withTiming,
   type SharedValue,
@@ -140,7 +140,7 @@ export function TabPager({
   style?: StyleProp<ViewStyle>
 }) {
   const pane = usePane()
-  const reduced = useReducedMotion()
+  const reduced = useMotionRestriction()
   const [pageWidth, setPageWidth] = useState(pane.width)
   const widthSV = useSharedValue(pane.width)
   const isUserScrollSV = useSharedValue(0)

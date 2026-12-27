@@ -3,7 +3,9 @@
  *
  * 供悬浮迷你条（MiniPlayer）与全屏黑胶播放器（PlayerScreen）复用，
  * 避免重复维护播放/暂停/加载/重试主控按钮状态机与时间格式化逻辑。
+ * 小号控制钮外层触控热区固定为 48×48 逻辑像素，内部视觉圆保持 42pt 居中，兼顾紧凑观感与命中率（PV08）。
  */
+import { View } from 'react-native'
 import { toggle, useSession } from '@/platform/player'
 import { c, useTheme } from '@/ui'
 import { Pause, Play, Retry } from '@/ui/icons'
@@ -29,13 +31,30 @@ export function Toggle({
   const busy = useSession((s) => s.loading)
   const failed = useSession((s) => s.failed)
   const Glyph = failed ? Retry : playing ? Pause : Play
-  const size = large ? 74 : 42
+  const visualSize = large ? 74 : 42
+  const hitSize = large ? 74 : 48
   const color = large ? c.dark : lightSurface ? colors.green : c.white
   const bg = large
     ? c.lime
     : lightSurface
       ? colors.soft
       : 'rgba(255,255,255,0.12)'
+
+  const content = busy ? (
+    <EditorialLoader
+      size={large ? 24 : 18}
+      color={color}
+      trackColor={
+        large
+          ? 'rgba(24, 32, 42, 0.2)'
+          : lightSurface
+            ? 'rgba(172, 57, 23, 0.18)'
+            : 'rgba(255, 255, 255, 0.22)'
+      }
+    />
+  ) : (
+    <Glyph color={color} size={large ? 28 : 18} active />
+  )
 
   return (
     <SpringPressable
@@ -47,30 +66,25 @@ export function Toggle({
       scaleTo={0.92}
       onPress={toggle}
       style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        backgroundColor: bg,
+        width: hitSize,
+        height: hitSize,
         alignItems: 'center',
         justifyContent: 'center',
-        boxShadow: large ? '0 8px 24px rgba(255, 145, 86, 0.25)' : undefined,
       }}
     >
-      {busy ? (
-        <EditorialLoader
-          size={large ? 24 : 18}
-          color={color}
-          trackColor={
-            large
-              ? 'rgba(24, 32, 42, 0.2)'
-              : lightSurface
-                ? 'rgba(172, 57, 23, 0.18)'
-                : 'rgba(255, 255, 255, 0.22)'
-          }
-        />
-      ) : (
-        <Glyph color={color} size={large ? 28 : 18} active />
-      )}
+      <View
+        style={{
+          width: visualSize,
+          height: visualSize,
+          borderRadius: visualSize / 2,
+          backgroundColor: bg,
+          alignItems: 'center',
+          justifyContent: 'center',
+          boxShadow: large ? '0 8px 24px rgba(255, 145, 86, 0.25)' : undefined,
+        }}
+      >
+        {content}
+      </View>
     </SpringPressable>
   )
 }

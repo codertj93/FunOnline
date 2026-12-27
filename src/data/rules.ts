@@ -4,9 +4,25 @@
  * 覆盖：搜索词 1–40 码点裁剪、最近 10 条大小写无关去重、壁纸排序、外链 HTTPS 域名白名单、
  * 意见反馈 10–500 码点与邮箱校验、播放队列三模式推进（含随机整轮无重复洗牌）及滑动手势判向。
  */
-/** 与网关 Id、SQLite 收藏及本地内容生成器保持一致。 */
+/** 与网关 Id、SQLite 收藏及本地内容生成器保持一致（保留 live_ / note_ / local_ 前缀兼容 · E19）。 */
 export const validId = (v: unknown): v is string =>
   typeof v === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(v)
+
+/**
+ * 统一跨类型复合索引键 (kind, id)（E19）：
+ * 确保异类同 ID（如壁纸 tram 与文章 tram）绝不在索引、去重或缓存中互相覆盖。
+ */
+export function contentKey(kind: string, id: string): string {
+  return `${kind}:${id}`
+}
+
+/** 识别内容 ID 来源前缀，仅用于诊断与策略判定，禁止批量改名已有持久化 ID（E19）。 */
+export function idOrigin(id: string): 'live' | 'note' | 'local' | 'builtin' {
+  if (id.startsWith('live_')) return 'live'
+  if (id.startsWith('note_')) return 'note'
+  if (id.startsWith('local_')) return 'local'
+  return 'builtin'
+}
 
 export function term(raw: string) {
   const t = raw.trim()
@@ -65,13 +81,40 @@ export function allowedURL(url: string) {
     return false
   }
 }
-export function validFeedback(text: string, email: string) {
-  const n = Array.from(text.trim()).length
-  return (
-    n >= 10 &&
-    n <= 500 &&
-    (!email.trim() || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()))
+export type FeedbackValidation = {
+  ok: boolean
+  length: number
+  remaining: number
+  overBy: number
+  bodyError: 'tooShort' | 'tooLong' | null
+  emailError: boolean
+}
+
+/**
+ * 分字段校验意见反馈（PV10）：
+ * 区分正文不足 10 字、超过 500 字与非空邮箱格式错误；空邮箱始终合法且不触发邮箱报错。
+ */
+export function validateFeedback(text: string, email: string): FeedbackValidation {
+  const length = Array.from(text.trim()).length
+  const remaining = length < 10 ? 10 - length : 0
+  const overBy = length > 500 ? length - 500 : 0
+  const bodyError = length < 10 ? 'tooShort' : length > 500 ? 'tooLong' : null
+  const trimmedEmail = email.trim()
+  const emailError = Boolean(
+    trimmedEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail),
   )
+  return {
+    ok: !bodyError && !emailError,
+    length,
+    remaining,
+    overBy,
+    bodyError,
+    emailError,
+  }
+}
+
+export function validFeedback(text: string, email: string) {
+  return validateFeedback(text, email).ok
 }
 export type Order = { index: number; history: number[]; remaining: number[] }
 export function advance(
@@ -115,4 +158,35 @@ export function swipe(dx: number, dy: number, vx: number, width: number) {
       ? 1
       : -1
     : 0
+}
+
+/** 短 FNV-1a 哈希（仅输出 [a-z0-9]），确保所有远端条目的稳定 ID 严格通过 SQLite validId 校验。 */
+export function stableSlug(seed: string): string {
+  let hash = 2166136261
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(36)
+}
+
+/** 目录、足迹和缓存必须共用同一映射，异常编码不能中断整批播放地址生成。 */
+export function audiusTrackId(rawId: unknown): string | undefined {
+  if (typeof rawId !== 'string' || !rawId || rawId.length > 512 ||
+      rawId === '.' || rawId === '..' || /[\p{Cc}\p{Cs}]/u.test(rawId)) return
+  const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '')
+  if (safeId === rawId && safeId.length <= 84) return `live_audius_${safeId}`
+  const prefix = safeId ? `${safeId.slice(0, 70)}_` : ''
+  return `live_audius_${prefix}${stableSlug(rawId)}`
+}
+
+/**
+ * 旧版只剔除源 ID 的非常规字符。仅在原始字段与旧键逐字符匹配时沿用已落盘键，
+ * 新目录仍按带摘要的规则生成，避免合并不同的异常源 ID。
+ */
+export function matchesStoredAudiusId(id: string, raw: string): boolean {
+  const current = audiusTrackId(raw)
+  if (!current || !validId(id)) return false
+  const legacy = raw.replace(/[^a-zA-Z0-9_-]/g, '')
+  return id === current || Boolean(legacy && id === 'live_audius_' + legacy)
 }

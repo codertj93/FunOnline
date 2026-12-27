@@ -316,7 +316,7 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
               minHeight: 50,
               borderRadius: radii.control,
               borderCurve: 'continuous',
-              backgroundColor: item.destructive ? colors.red : colors.green,
+              backgroundColor: item.destructive ? colors.dangerFill : colors.green,
               alignItems: 'center',
               justifyContent: 'center',
               paddingHorizontal: 18,
@@ -326,7 +326,7 @@ function SheetDialogView({ item }: { item: NonNullable<DialogState> }) {
               style={{
                 fontSize: 16,
                 fontWeight: '600',
-                color: item.destructive ? '#FFFFFF' : colors.onPrimary,
+                color: item.destructive ? colors.onDanger : colors.onPrimary,
               }}
             >
               {item.confirmLabel}

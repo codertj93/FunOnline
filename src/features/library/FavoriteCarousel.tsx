@@ -4,9 +4,10 @@
  * 性能与交互设计约束：
  * 1. 仅展示用户最近收藏的最多 5 帧封面（图片→文章→音乐去重），控制显存与解码开销；
  * 2. 使用原生水平分页 ScrollView 支持手动 1:1 滑动浏览，并在 UI 线程驱动页码胶囊伸缩指示器；
- * 3. 自动轮播严格受四重守卫：多于 1 帧 + 页面聚焦（useIsFocused）+ 应用前台（AppState）
- *    + 非手动拖拽 + 未开启「减少动态效果」，离开页面或手指按下立即停表，零后台耗电、绝不抢手势；
- * 4. 点击封面平滑进入「我的收藏」列表页。
+ * 3. 自动轮播严格受四重守卫：多于 1 帧 + 页面聚焦 + 应用前台 + 非手动拖拽 + 未开启「减少动态效果」，
+ *    离开页面或手指按下立即停表，零后台耗电、绝不抢手势；
+ * 4. 矮屏/横屏或大字号下通过 compact 模式自动折叠为 ~56pt 紧凑单行收藏条，保留标题、总数与进入入口（PV02）；
+ * 5. 首帧及旋转瞬态始终渲染静态或兜底封面，避免 cardWidth 尚为 0 时出现黑框闪屏（PV02）。
  */
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react'
 import {
@@ -70,14 +71,16 @@ export function FavoriteCarousel({
   slides,
   countLabel,
   titleLabel,
+  compact = false,
   onOpen,
 }: {
   slides: CarouselSlide[]
   countLabel: string
   titleLabel: string
+  compact?: boolean
   onOpen: () => void
 }) {
-  const { isDark } = useTheme()
+  const { colors, isDark, styles: s } = useTheme()
   const pathname = usePathname()
   const isFocused = pathname === '/library'
   const reduced = useReducedMotion()
@@ -105,9 +108,17 @@ export function FavoriteCarousel({
     return () => sub.remove()
   }, [])
 
-  // 仅当页面可见、应用在前台、多于 1 张且用户未拖拽、未开启减少动态效果时自动轮播
+  // 仅当非折叠态、页面可见、应用在前台、多于 1 张且用户未拖拽、未开启减少动态效果时自动轮播
   useEffect(() => {
-    if (count <= 1 || !isFocused || !foreground || dragging || reduced || cardWidth <= 0) {
+    if (
+      compact ||
+      count <= 1 ||
+      !isFocused ||
+      !foreground ||
+      dragging ||
+      reduced ||
+      cardWidth <= 0
+    ) {
       return
     }
     const timer = setInterval(() => {
@@ -121,7 +132,7 @@ export function FavoriteCarousel({
       })
     }, AUTO_INTERVAL_MS)
     return () => clearInterval(timer)
-  }, [count, isFocused, foreground, dragging, reduced, cardWidth])
+  }, [compact, count, isFocused, foreground, dragging, reduced, cardWidth])
 
   const handleLayout = useCallback(
     (e: LayoutChangeEvent) => {
@@ -163,6 +174,69 @@ export function FavoriteCarousel({
   )
 
   const currentSlide = slides[safeActive] ?? slides[0]
+  const coverKind = (slide: CarouselSlide) =>
+    slide.key.startsWith('t:')
+      ? 'music'
+      : slide.key.startsWith('a:')
+        ? 'article'
+        : 'photo'
+
+  // 矮屏/横屏或大字号折叠为 ~56pt 紧凑单行收藏条，确保下方足迹分段与列表充裕可视（PV02）
+  if (compact) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${titleLabel}，${countLabel}`}
+        onPress={onOpen}
+        style={({ pressed }) => ({
+          minHeight: 56,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+          borderRadius: radii.card,
+          borderCurve: 'continuous',
+          backgroundColor: colors.white,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: colors.line,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          opacity: pressed ? 0.78 : 1,
+        })}
+      >
+        {currentSlide ? (
+          <View
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: radii.thumb,
+              borderCurve: 'continuous',
+              overflow: 'hidden',
+              backgroundColor: colors.tint,
+            }}
+          >
+            <RemoteImage
+              src={currentSlide.src}
+              kind={coverKind(currentSlide)}
+              compact
+              showSkeleton={false}
+              transition={typeof currentSlide.src === 'number' ? 0 : 120}
+              recyclingKey={currentSlide.key}
+              style={StyleSheet.absoluteFill}
+            />
+          </View>
+        ) : null}
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text numberOfLines={1} style={s.label}>
+            {titleLabel}
+          </Text>
+          <Text numberOfLines={1} style={s.caption}>
+            {countLabel}
+          </Text>
+        </View>
+        <ChevronRight color={colors.muted} size={18} />
+      </Pressable>
+    )
+  }
 
   return (
     <View
@@ -200,10 +274,30 @@ export function FavoriteCarousel({
           borderTopRightRadius: radii.card,
           borderBottomRightRadius: radii.card,
           borderCurve: 'continuous',
-          backgroundColor: '#1B1A18',
+          backgroundColor: colors.tint,
         }}
       >
-        {cardWidth > 0 ? (
+        {/* 单张（含空收藏兜底）或首帧/旋转测量前直接平铺封面，彻底避免 cardWidth===0 瞬间发黑（PV02） */}
+        {count <= 1 || cardWidth <= 0 ? (
+          currentSlide ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${titleLabel}，${currentSlide.title}`}
+              onPress={onOpen}
+              style={StyleSheet.absoluteFill}
+            >
+              <RemoteImage
+                src={currentSlide.src}
+                kind={coverKind(currentSlide)}
+                dark
+                showSkeleton={false}
+                transition={typeof currentSlide.src === 'number' ? 0 : 140}
+                recyclingKey={currentSlide.key}
+                style={StyleSheet.absoluteFill}
+              />
+            </Pressable>
+          ) : null
+        ) : (
           <Animated.ScrollView
             ref={scrollRef}
             horizontal
@@ -235,21 +329,16 @@ export function FavoriteCarousel({
               >
                 <RemoteImage
                   src={slide.src}
-                  kind={
-                    slide.key.startsWith('t:')
-                      ? 'music'
-                      : slide.key.startsWith('a:')
-                        ? 'article'
-                        : 'photo'
-                  }
+                  kind={coverKind(slide)}
                   dark
+                  transition={typeof slide.src === 'number' ? 0 : 140}
                   recyclingKey={slide.key}
                   style={StyleSheet.absoluteFill}
                 />
               </Pressable>
             ))}
           </Animated.ScrollView>
-        ) : null}
+        )}
 
         {/* 固定书脊高光、暗角与收藏标题浮层，不随背景轮播晃动 */}
         <LinearGradient

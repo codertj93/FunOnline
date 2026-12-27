@@ -2,9 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   advance,
+  contentKey,
+  idOrigin,
   nextHistory,
   term,
   validFeedback,
+  validateFeedback,
   allowedURL,
   filtered,
   swipe,
@@ -88,4 +91,46 @@ test('P2 · feedback constraints', () => {
   assert.ok(!validFeedback('文'.repeat(501), ''))
   assert.ok(!validFeedback('文'.repeat(9), ''))
   assert.ok(!validFeedback('文'.repeat(10), 'x@y'))
+})
+
+test('PV10 · 分字段反馈校验：短文本不误报邮箱，空邮箱合法，超长独立提示', () => {
+  const shortOne = validateFeedback('好', '')
+  assert.equal(shortOne.ok, false)
+  assert.equal(shortOne.bodyError, 'tooShort')
+  assert.equal(shortOne.remaining, 9)
+  assert.equal(shortOne.emailError, false)
+
+  const over = validateFeedback('字'.repeat(505), '')
+  assert.equal(over.ok, false)
+  assert.equal(over.bodyError, 'tooLong')
+  assert.equal(over.overBy, 5)
+  assert.equal(over.emailError, false)
+
+  const badMail = validateFeedback('文'.repeat(12), 'not-an-email')
+  assert.equal(badMail.ok, false)
+  assert.equal(badMail.bodyError, null)
+  assert.equal(badMail.emailError, true)
+
+  const validEmptyMail = validateFeedback('文'.repeat(10), '   ')
+  assert.equal(validEmptyMail.ok, true)
+  assert.equal(validEmptyMail.emailError, false)
+})
+
+test('E19 · 异类同 ID 复合键隔离与前缀来源兼容', () => {
+  assert.notEqual(contentKey('photos', 'tram'), contentKey('articles', 'tram'))
+  assert.equal(idOrigin('live_bing_20261227_abc'), 'live')
+  assert.equal(idOrigin('note_1234_abcd'), 'note')
+  assert.equal(idOrigin('local_1234_abcd'), 'local')
+  assert.equal(idOrigin('tram'), 'builtin')
+})
+
+test('E19/E20 · 旧 Audius 清洗键只读兼容，新键稳定且拒绝伪造来源', async () => {
+  const { audiusTrackId, matchesStoredAudiusId } = await import('../src/data/rules.ts')
+  assert.equal(matchesStoredAudiusId('live_audius_ab', 'a/b'), true)
+  assert.notEqual(audiusTrackId('a/b'), 'live_audius_ab')
+  assert.equal(matchesStoredAudiusId('live_audius_z', 'a/b'), false)
+  assert.equal(matchesStoredAudiusId('local_ab', 'ab'), false)
+  assert.equal(audiusTrackId('..'), undefined)
+  assert.equal(audiusTrackId('\ud800'), undefined)
+  assert.equal(audiusTrackId('a'.repeat(513)), undefined)
 })

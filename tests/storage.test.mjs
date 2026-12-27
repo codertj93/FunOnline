@@ -14,6 +14,11 @@ registerHooks({
         shortCircuit: true,
         url: new URL('../src/data/rules.ts', import.meta.url).href,
       }
+    if (name === '@/platform/diagnostics')
+      return {
+        shortCircuit: true,
+        url: new URL('../src/platform/diagnostics.ts', import.meta.url).href,
+      }
     const code =
       name === 'expo-sqlite'
         ? 'export const openDatabaseSync=(name)=>name==="funonline.db"?globalThis.legacyDb:globalThis.testDb; export const backupDatabaseSync=()=>globalThis.copyDb()'
@@ -201,4 +206,124 @@ test('T07 · 关闭迷你条后重读保留隐藏状态，偏好写失败时进�
   sqlite.exec('DROP TRIGGER reject_hide')
   library.persist('session', JSON.stringify({...state, dismissed:false}))
   assert.ok(!JSON.parse(library.value('session')).dismissed)
+})
+
+test('E04 · read 键为合法 JSON 错结构时仅单键隔离，不撤库且收藏与历史写入正常', async () => {
+  const { library: l, sqlite } = await setup()
+  const { faultCount, resetFaults } = await import('../src/platform/diagnostics.ts')
+  resetFaults()
+  assert.ok(l.favorite({ kind: 'photos', id: 'lake' }, true))
+  // 注入合法 JSON 但非 string[] 的错结构（对象 / 混入数字）
+  sqlite.prepare("INSERT OR REPLACE INTO preferences VALUES ('read', ?, ?)").run(
+    JSON.stringify({ broken: true }),
+    Date.now(),
+  )
+  l.restore()
+  assert.equal(l.useLibrary().failed, false)
+  assert.deepEqual(l.useLibrary().read, [])
+  assert.equal(l.useLibrary().favorites.length, 1)
+  assert.ok(faultCount('dbRead') >= 1)
+  // 隔离坏键后，收藏与搜索历史仍可正常写入
+  assert.ok(l.favorite({ kind: 'articles', id: 'tram' }, true))
+  assert.ok(l.updateHistory('湖泊'))
+  // 再次注入混入非字符串元素的数组
+  sqlite.prepare("INSERT OR REPLACE INTO preferences VALUES ('read', ?, ?)").run(
+    JSON.stringify(['ok', 123]),
+    Date.now(),
+  )
+  l.restore()
+  assert.equal(l.useLibrary().failed, false)
+  assert.deepEqual(l.useLibrary().read, [])
+  assert.equal(l.useLibrary().favorites.length, 2)
+})
+
+test('E20 / T08 · v1 复制中断重入、原库保持不变且已删除项二次恢复不复活', async () => {
+  const source = new DatabaseSync(':memory:')
+  source.exec(old)
+  let failCopyOnce = true
+  let legacyClosed = 0
+  let v2Closed = 0
+  globalThis.legacyDb = {
+    getFirstSync: (sql) => source.prepare(sql).get(),
+    closeSync() { legacyClosed++ },
+  }
+  const sqlite = new DatabaseSync(':memory:')
+  globalThis.copyDb = () => {
+    if (failCopyOnce) {
+      failCopyOnce = false
+      throw Error('simulated_backup_interrupt')
+    }
+    sqlite.exec(old)
+  }
+  globalThis.testDb = {
+    getFirstSync: (sql, ...a) => sqlite.prepare(sql).get(...a),
+    getAllSync: (sql, ...a) => sqlite.prepare(sql).all(...a),
+    runSync: (sql, ...a) => sqlite.prepare(sql).run(...a),
+    execSync: (sql) => sqlite.exec(sql),
+    closeSync() { v2Closed++ },
+    withTransactionSync(fn) {
+      sqlite.exec('BEGIN')
+      try {
+        fn()
+        sqlite.exec('COMMIT')
+      } catch (e) {
+        sqlite.exec('ROLLBACK')
+        throw e
+      }
+    },
+  }
+  const l = await import('../src/data/library.ts?db=' + instance++)
+  // 首次复制中断时进入安全失败态，关闭失败连接且原库完好无损（E04 连接数核对）
+  assert.equal(l.useLibrary().failed, true)
+  assert.equal(legacyClosed, 1)
+  assert.equal(v2Closed, 1)
+  assert.equal(source.prepare('PRAGMA user_version').get().user_version, 1)
+  // 重入恢复：完成 v1→v2 升级并关闭旧库只读句柄
+  l.restore()
+  assert.equal(l.useLibrary().failed, false)
+  assert.equal(legacyClosed, 2)
+  assert.equal(sqlite.prepare('PRAGMA user_version').get().user_version, 2)
+  assert.deepEqual(l.useLibrary().favorites.map((x) => x.id), ['mist', 'lake'])
+  // 删除一条后再次 restore（模拟重启/重跑），已删除项绝不复活且原库 v1 仍不变
+  assert.ok(l.favorite({ kind: 'tracks', id: 'mist' }, false))
+  l.restore()
+  assert.deepEqual(l.useLibrary().favorites.map((x) => x.id), ['lake'])
+  assert.equal(
+    source.prepare('SELECT count(*) AS n FROM favorites').get().n,
+    2,
+  )
+})
+
+test('E02 · SQLite 在草稿清除时拒写，正文与草稿均回滚', async () => {
+  const { library, sqlite } = await setup()
+  library.persistNotes('[]', false)
+  library.persist('noteDraft', '{"title":"草稿"}')
+  sqlite.exec("CREATE TRIGGER reject_clear BEFORE INSERT ON preferences WHEN NEW.key='noteDraft' BEGIN SELECT RAISE(ABORT,'full'); END")
+  assert.throws(() => library.persistNotes('[{"title":"已发布"}]', true))
+  assert.equal(library.value('localNotes'), '[]')
+  assert.equal(library.value('noteDraft'), '{"title":"草稿"}')
+  sqlite.exec('DROP TRIGGER reject_clear')
+  library.persistNotes('[{"title":"已发布"}]', true)
+  library.restore()
+  assert.equal(library.value('noteDraft'), 'null')
+  assert.equal(library.value('localNotes'), '[{"title":"已发布"}]')
+})
+
+test('E04 · 校验后查询失败关闭连接，重试只保留一个可用连接', async () => {
+  const { library } = await setup()
+  const db = globalThis.testDb
+  const query = db.getAllSync
+  let closed = 0
+  db.closeSync = () => { closed++ }
+  db.getAllSync = (sql, ...args) => {
+    if (sql.includes('display AS term')) throw new Error('读取失败')
+    return query(sql, ...args)
+  }
+  library.restore()
+  assert.equal(library.useLibrary().failed, true)
+  assert.equal(closed, 1)
+  db.getAllSync = query
+  library.restore()
+  assert.equal(library.useLibrary().failed, false)
+  assert.equal(closed, 1)
 })

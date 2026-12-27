@@ -21,6 +21,7 @@ import type { CatalogArticle } from '@/data/liveSources'
 import { useLibrary } from '@/data/library'
 import {
   deleteLocalNote,
+  isCoverUriReferenced,
   noteCoverSource,
   useLocalNotes,
   type LocalNote,
@@ -107,7 +108,7 @@ export function News() {
     })
     if (!confirmed) return
     if (deleteLocalNote(note.id)) {
-      void deleteNoteCoverFile(note.coverUri)
+      void deleteNoteCoverFile(note.coverUri, { keepIfReferenced: isCoverUriReferenced })
       toast.show({ title: copy.noteDeleted, tone: 'info' })
     }
   }

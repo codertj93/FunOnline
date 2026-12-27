@@ -1,11 +1,11 @@
 /** 当前窗口的分区、内容尺寸与实测导航占区。只移动容器，不随尺寸重建导航栈。 */
 import { createContext, useContext, useState, type ReactNode } from 'react'
-import { StyleSheet, View, useWindowDimensions, type NativeSyntheticEvent, type ViewProps } from 'react-native'
+import { Platform, StyleSheet, View, useWindowDimensions, type NativeSyntheticEvent, type ViewProps } from 'react-native'
 import { requireNativeView, requireOptionalNativeModule } from 'expo'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { regions, type Division } from './adaptive'
 
-type ProbeProps = ViewProps & { onDivision: (event: NativeSyntheticEvent<Division>) => void }
+type ProbeProps = ViewProps & { darkSurface?: boolean; onDivision: (event: NativeSyntheticEvent<Division>) => void }
 // 开发期间旧壳仍可回到单栏。正式验证必须检查原生模块实际存在。
 const Probe = requireOptionalNativeModule('FunWindow')
   ? requireNativeView<ProbeProps>('FunWindow')
@@ -16,7 +16,7 @@ const Dock = createContext(0)
 const Report = createContext<(height: number) => void>(() => {})
 
 /** 只在根窗口挂载一次，不参与触摸或读屏遍历。 */
-export function WindowProvider({ children }: { children: ReactNode }) {
+export function WindowProvider({ children, darkSurface }: { children: ReactNode; darkSurface: boolean }) {
   const [division, setDivision] = useState<Division | null>(null)
   const [height, setHeight] = useState(0)
   return (
@@ -32,6 +32,7 @@ export function WindowProvider({ children }: { children: ReactNode }) {
               style={StyleSheet.absoluteFill}
             >
               <Probe
+                {...(Platform.OS === 'android' ? { darkSurface } : {})}
                 style={StyleSheet.absoluteFill}
                 pointerEvents="none"
                 accessible={false}

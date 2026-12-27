@@ -4,11 +4,14 @@
  * 设计约束：
  * 1. 每首导入曲目分配满足 SQLite validId 约束的稳定 ID（local_<id>），可无缝参与收藏、队列、播放快照与最近收听；
  * 2. 提供纯函数 parseAudioFilename 解析常见「歌手 - 歌名.扩展名」与编码文件名，便于单测验证；
- * 3. 与内置样板曲目通过 allTracks() / findTrack() 统一聚合，不改动内置样本目录的原始排序。
+ * 3. 维护按数组引用自动失效的 O(1) `Map<string, PlayableTrack>` 索引缓存（E10），
+ *    彻底消除 1000 首长队列在渲染与检查点中的 O(N²) 线性查找开销；
+ * 4. 提供 `isOwnedLocalMediaUri` 校验私有音频与封面目录归属（兼容旧绝对路径，拒绝外部与穿越路径 · E16）。
  */
 import { useMemo } from 'react'
 import { useRecents } from '@/data/visits'
-import { validId } from '@/data/rules'
+import { readCatalogData } from '@/data/storage'
+import { matchesStoredAudiusId, validId } from '@/data/rules'
 import { create } from 'zustand'
 import { art, tracks } from '@/data/catalog'
 import { persist, value } from '@/data/library'
@@ -50,6 +53,10 @@ export type LocalTrack = {
 
 export type PlayableTrack = BuiltinTrack | LocalTrack | RemoteTrack
 
+/** 应用私有音频与解析封面子目录名（供 localTracks 与 importAudio 共享校验）。 */
+export const LOCAL_AUDIO_DIR_NAME = 'funonline-audio'
+export const LOCAL_COVER_DIR_NAME = 'funonline-audio-covers'
+
 export const SUPPORTED_AUDIO_EXTENSIONS = new Set([
   'mp3',
   'm4a',
@@ -66,6 +73,36 @@ export const SUPPORTED_AUDIO_EXTENSIONS = new Set([
 
 const validLocalId = (id: unknown): id is string =>
   typeof id === 'string' && /^local_[a-zA-Z0-9_-]{4,64}$/.test(id)
+
+/**
+ * 校验本地音频或内嵌封面 URI 是否严格归属于应用私有目录（E16）：
+ * 1. 仅放行 `file://` 协议，拒绝空字节、反斜杠与任意明文/编码路径穿越（`..` / `%2e%2e`）；
+ * 2. 若提供 `documentDirectory`，优先匹配 `${documentDirectory}${folder}/<单层文件名>`；
+ * 3. 兼容 iOS/Android 沙盒历史绝对路径（如升级导致容器 UUID 变更），允许合法沙盒段
+ *    `/Documents/${folder}/<单层文件名>`、`/files/${folder}/<单层文件名>` 或无 `documentDirectory` 时的 `/${folder}/<单层文件名>`，
+ *    严禁放行外部目录（如 DCIM / Download / 任意根目录）。
+ */
+export function isOwnedLocalMediaUri(
+  uri: string | undefined,
+  kind: 'audio' | 'cover',
+  documentDirectory?: string | null,
+): boolean {
+  if (typeof uri !== 'string' || !uri.startsWith('file:///') || /[?#\\]|%2[5ef]|%5c|%00/i.test(uri)) return false
+  const folder = kind === 'audio' ? LOCAL_AUDIO_DIR_NAME : LOCAL_COVER_DIR_NAME
+  const marker = `/${folder}/`
+  const index = uri.lastIndexOf(marker)
+  if (index < 'file://'.length || uri.includes('..') || uri.includes('\0')) return false
+  const filename = uri.slice(index + marker.length)
+  if (!/^[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(filename)) return false
+  const root = uri.slice(0, index + 1)
+  if (documentDirectory && root === documentDirectory.replace(/\/?$/, '/')) return true
+  // 历史路径只用于识别记录，真正删除仍须在当前容器内。
+  return /^file:\/\/\/(?:private\/)?var\/mobile\/Containers\/Data\/Application\/[\w-]+\/Documents\/$/.test(root) ||
+    /^file:\/\/\/data\/(?:user\/\d+|data)\/app\.funonline\.(?:preview|development)\/files\/$/.test(root) ||
+    /^file:\/\/\/Users\/[^/]+\/Library\/Developer\/CoreSimulator\/Devices\/[\w-]+\/data\/Containers\/Data\/Application\/[\w-]+\/Documents\/$/.test(root) ||
+    (!documentDirectory && /^file:\/\/\/[\w-]+\/(?:Documents|files)\/$/.test(root))
+
+}
 
 /** 判断一条曲目是否为用户本地导入曲目。 */
 export function isLocalTrack(track: PlayableTrack): track is LocalTrack {
@@ -177,7 +214,7 @@ function hydrateLocalTracks(): LocalTrack[] {
           t.title.trim().length > 0 &&
           typeof t.artist === 'string' &&
           typeof t.uri === 'string' &&
-          t.uri.startsWith('file://') &&
+          isOwnedLocalMediaUri(t.uri, 'audio') &&
           typeof t.pic === 'number' &&
           Number.isInteger(t.pic) &&
           t.pic >= 0 &&
@@ -192,7 +229,7 @@ function hydrateLocalTracks(): LocalTrack[] {
       .map((t) => ({
         ...t,
         coverUri:
-          typeof t.coverUri === 'string' && t.coverUri.startsWith('file://')
+          typeof t.coverUri === 'string' && isOwnedLocalMediaUri(t.coverUri, 'cover')
             ? t.coverUri
             : undefined,
         isLocal: true as const,
@@ -212,7 +249,7 @@ export function retainQueue(ids: readonly string[]): void {
   if (heldIds === ids) return
   heldIds = ids
   const pending = new Set(ids)
-  queuedRemote = new Map(remoteCatalog().filter(t => pending.has(t.id)).map(t => [t.id, t]))
+  queuedRemote = new Map(remoteCatalog().filter((t) => pending.has(t.id)).map((t) => [t.id, t]))
 }
 
 const AUDIUS_STREAM_APP = 'FunOnline'
@@ -226,9 +263,10 @@ function hydrateCachedRemoteTracks(): RemoteTrack[] {
     if (
       !validId(t.id) ||
       typeof t.audiusId !== 'string' ||
-      !t.audiusId ||
+      !matchesStoredAudiusId(t.id, t.audiusId) ||
       typeof t.title !== 'string' ||
       !t.title ||
+      typeof t.seconds !== 'number' || !Number.isFinite(t.seconds) || t.seconds <= 0 ||
       typeof t.artist !== 'string'
     ) {
       return
@@ -256,27 +294,15 @@ function hydrateCachedRemoteTracks(): RemoteTrack[] {
       isRemote: true,
     })
   }
-  try {
-    const rawCache = value('liveCache')
-    if (rawCache) {
-      const parsed = JSON.parse(rawCache) as { tracks?: unknown[] } | null
-      if (Array.isArray(parsed?.tracks)) {
-        for (const item of parsed.tracks) addRaw(item)
-      }
-    }
-  } catch {
-    /* 缓存损坏不影响本地曲目启动 */
+  const cache = readCatalogData('liveCache', true) as { version?: unknown; tracks?: unknown } | null
+  if (cache?.version === 1 && Array.isArray(cache.tracks)) {
+    for (const item of cache.tracks) addRaw(item)
   }
-  try {
-    const rawSnaps = value('remoteSnapshots')
-    if (rawSnaps) {
-      const parsed = JSON.parse(rawSnaps) as { tracks?: Record<string, unknown> } | null
-      if (parsed?.tracks && typeof parsed.tracks === 'object') {
-        for (const item of Object.values(parsed.tracks)) addRaw(item)
-      }
+  const snapshots = readCatalogData('remoteSnapshots', true) as { tracks?: unknown } | null
+  if (snapshots?.tracks && typeof snapshots.tracks === 'object') {
+    for (const [id, item] of Object.entries(snapshots.tracks)) {
+      if (item && typeof item === 'object' && 'id' in item && item.id === id) addRaw(item)
     }
-  } catch {
-    /* 快照损坏不影响本地曲目启动 */
   }
   return Array.from(map.values())
 }
@@ -289,6 +315,62 @@ const useLocalTracksStore = create<{
   remote: hydrateCachedRemoteTracks(),
 }))
 
+// 按引用自动失效的 O(1) 曲目索引缓存（E10），避免 1000 首长队列退化为 O(N²) 线性遍历
+let cachedBuiltinRef: readonly BuiltinTrack[] | null = null
+let cachedBuiltinLen = -1
+let builtinIndex = new Map<string, BuiltinTrack>()
+
+let cachedLocalRef: readonly LocalTrack[] | null = null
+let localIndex = new Map<string, LocalTrack>()
+
+let cachedRemoteRef: readonly RemoteTrack[] | null = null
+let remoteIndex = new Map<string, RemoteTrack>()
+
+type RecentSongRow = ReturnType<typeof useRecents.getState>['songs'][number]
+let cachedRecentSongsRef: readonly RecentSongRow[] | null = null
+let recentRemoteIndex = new Map<string, RemoteTrack>()
+
+function getBuiltinIndex(): Map<string, BuiltinTrack> {
+  if (cachedBuiltinRef !== tracks || cachedBuiltinLen !== tracks.length) {
+    builtinIndex = new Map(tracks.map((t) => [t.id, t]))
+    cachedBuiltinRef = tracks
+    cachedBuiltinLen = tracks.length
+  }
+  return builtinIndex
+}
+
+function getLocalIndex(items: readonly LocalTrack[]): Map<string, LocalTrack> {
+  if (cachedLocalRef !== items) {
+    localIndex = new Map(items.map((t) => [t.id, t]))
+    cachedLocalRef = items
+  }
+  return localIndex
+}
+
+function getRemoteIndex(remote: readonly RemoteTrack[]): Map<string, RemoteTrack> {
+  if (cachedRemoteRef !== remote) {
+    remoteIndex = new Map(remote.map((t) => [t.id, t]))
+    cachedRemoteRef = remote
+  }
+  return remoteIndex
+}
+
+function getRecentRemoteIndex(songs: readonly RecentSongRow[]): Map<string, RemoteTrack> {
+  if (cachedRecentSongsRef !== songs) {
+    const map = new Map<string, RemoteTrack>()
+    for (const { track } of songs) {
+      if (!track || map.has(track.id)) continue
+      map.set(track.id, {
+        ...track,
+        streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(track.audiusId)}/stream?app_name=${AUDIUS_STREAM_APP}`,
+      })
+    }
+    recentRemoteIndex = map
+    cachedRecentSongsRef = songs
+  }
+  return recentRemoteIndex
+}
+
 function saveItems(items: LocalTrack[]): boolean {
   try {
     persist('localTracks', JSON.stringify(items))
@@ -300,8 +382,11 @@ function saveItems(items: LocalTrack[]): boolean {
   }
 }
 
+let remoteEnabled = true
+
 /** 同步运行时可用的实时远端曲目（含在线拉取与已收藏快照），供播放器与队列统一索引。 */
-export function setRemoteTracks(remote: RemoteTrack[]): void {
+export function setRemoteTracks(remote: RemoteTrack[], enabled = true): void {
+  remoteEnabled = enabled
   useLocalTracksStore.setState({ remote })
 }
 
@@ -310,13 +395,10 @@ function remoteCatalog(
   remote = useLocalTracksStore.getState().remote,
   songs = useRecents.getState().songs,
 ): RemoteTrack[] {
-  const byId = new Map(remote.map(t => [t.id, t]))
-  for (const { track } of songs) {
-    if (!track || byId.has(track.id)) continue
-    byId.set(track.id, {
-      ...track,
-      streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(track.audiusId)}/stream?app_name=${AUDIUS_STREAM_APP}`,
-    })
+  if (!remoteEnabled) return []
+  const byId = new Map(remote.map((t) => [t.id, t]))
+  for (const [id, track] of getRecentRemoteIndex(songs)) {
+    if (!byId.has(id)) byId.set(id, track)
   }
   for (const [id, track] of queuedRemote) if (!byId.has(id)) byId.set(id, track)
   return Array.from(byId.values())
@@ -324,8 +406,8 @@ function remoteCatalog(
 
 /** 订阅当前可用的远端曲目，播放进度不参与合并。 */
 export function useRemoteTracks(): RemoteTrack[] {
-  const remote = useLocalTracksStore(state => state.remote)
-  const songs = useRecents(state => state.songs)
+  const remote = useLocalTracksStore((state) => state.remote)
+  const songs = useRecents((state) => state.songs)
   return useMemo(() => remoteCatalog(remote, songs), [remote, songs])
 }
 
@@ -355,16 +437,16 @@ export function allTracks(): PlayableTrack[] {
   return merged
 }
 
-/** 根据稳定曲目 ID 查找内置、本地导入或实时远端曲目。 */
+/** 根据稳定曲目 ID 以 O(1) 哈希索引查找内置、本地导入或实时远端曲目（E10）。 */
 export function findTrack(id: string | undefined): PlayableTrack | undefined {
   if (!id) return undefined
   const state = useLocalTracksStore.getState()
   return (
-    tracks.find((t) => t.id === id) ??
-    state.items.find((t) => t.id === id) ??
-    state.remote.find((t) => t.id === id) ??
+    getBuiltinIndex().get(id) ??
+    getLocalIndex(state.items).get(id) ??
+    (remoteEnabled ? getRemoteIndex(state.remote).get(id) ??
     queuedRemote.get(id) ??
-    remoteCatalog().find(t => t.id === id)
+    getRecentRemoteIndex(useRecents.getState().songs).get(id) : undefined)
   )
 }
 

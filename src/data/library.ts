@@ -12,6 +12,7 @@ import {
   type SQLiteDatabase,
 } from 'expo-sqlite'
 import { useSyncExternalStore } from 'react'
+import { recordFault } from '@/platform/diagnostics'
 import { nextHistory, term, validId } from './rules'
 import { ddl, fresh, upgrade } from './schema'
 export type Kind = 'photos' | 'articles' | 'tracks'
@@ -43,7 +44,17 @@ function empty(d: SQLiteDatabase) {
     "SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1",
   )
 }
+/** 已失败的句柄不能继续持有 WAL 读锁，也不能交给下一次恢复重用。 */
+function closeFailedDatabase(connection: SQLiteDatabase) {
+  try {
+    connection.closeSync()
+  } catch {
+    recordFault('dbClose')
+  }
+}
+
 function load() {
+  const reuse = Boolean(db)
   const d = db ?? openDatabaseSync('funonline-sample-v2.db')
   try {
     check(d)
@@ -67,7 +78,7 @@ function load() {
       }
     }
     if (versionOf(d) === 1) {
-      // Replay the original newest-first rows using JS Unicode case folding.
+      // 沿用旧库顺序，使用 JS 的 Unicode 大小写规则去重。
       const old = d.getAllSync<{ term: string }>(
         'SELECT term FROM search_history ORDER BY rowid DESC',
       )
@@ -99,17 +110,16 @@ function load() {
     try {
       d.execSync('ROLLBACK')
     } catch {
-      /* no active transaction */
+      /* 校验阶段可能尚未进入事务，后续仍须关闭连接。 */
     }
     try {
-      d.execSync('PRAGMA query_only=ON')
-      if(versionOf(d)===2) snapshot={...snapshot,favorites:readFavorites(d)}
-    } catch { /* preserve prior snapshot when the DB is unreadable */ }
-    try {
-      d.closeSync()
-    } catch {
-      /* already closed */
-    }
+      if (versionOf(d) === 2) {
+        d.execSync('PRAGMA query_only=ON')
+        snapshot = { ...snapshot, favorites: readFavorites(d) }
+      }
+    } catch { recordFault('dbRead') }
+    if (reuse) db = undefined
+    closeFailedDatabase(d)
     throw error
   }
 }
@@ -139,15 +149,20 @@ export function value(key: PreferenceKey) {
       "SELECT *, (SELECT value FROM preferences WHERE key='miniHidden') AS hidden FROM player_snapshot WHERE singleton=1 AND revision='sample-v1'",
     )
     if (!row) return
-    const ids: unknown = JSON.parse(row.queue_ids)
-    if (!Array.isArray(ids) || !ids.every(validId)) return
-    return JSON.stringify({
-      ids,
-      index: row.current_index,
-      position: row.position_ms / 1000,
-      mode: row.mode,
-      ...(row.hidden === 'true' ? { dismissed: true } : {}),
-    })
+    try {
+      const ids: unknown = JSON.parse(row.queue_ids)
+      if (!Array.isArray(ids) || !ids.every(validId)) return
+      return JSON.stringify({
+        ids,
+        index: row.current_index,
+        position: row.position_ms / 1000,
+        mode: row.mode,
+        ...(row.hidden === 'true' ? { dismissed: true } : {}),
+      })
+    } catch {
+      recordFault('dbRead')
+      return
+    }
   }
   return db?.getFirstSync<{ value: string }>(
     'SELECT value FROM preferences WHERE key=?',
@@ -195,15 +210,49 @@ export function persist(key: PreferenceKey, data: string) {
     Date.now(),
   )
 }
+/**
+ * 正文与对应草稿必须同时提交，否则重启后旧草稿可能被再次发布。
+ * @param data 序列化后的完整随笔列表。
+ * @param clearDraft 仅由已核对草稿归属的调用方开启。
+ * @throws 任一写入失败则回滚整笔事务并向调用方传递错误。
+ */
+export function persistNotes(data: string, clearDraft: boolean): void {
+  if (!db) throw Error('DATABASE_UNAVAILABLE')
+  if (!clearDraft) return persist('localNotes', data)
+  db.withTransactionSync(() => {
+    persist('localNotes', data)
+    persist('noteDraft', 'null')
+  })
+}
+
 function readFavorites(d:SQLiteDatabase){
  return d.getAllSync<Entry>("SELECT kind,substr(id,8) AS id,added_at AS addedAt FROM favorites WHERE id GLOB 'sample:*' ORDER BY added_at DESC,rowid DESC").filter(e=>validId(e.id)&&['photos','articles','tracks'].includes(e.kind))
 }
+/**
+ * 单键读异常隔离解析已读列表（E04）：
+ * 当 preferences.read 为合法 JSON 但结构错误（如对象、数字或混入非字符串元素）时，
+ * 仅隔离该键并记 dbRead 故障，绝不关闭整库连接或影响收藏、搜索历史与其他偏好写入。
+ */
+function parseReadPreference(raw: string | undefined): string[] {
+  if (raw === undefined) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === 'string')) {
+      recordFault('dbRead')
+      return []
+    }
+    return parsed
+  } catch {
+    recordFault('dbRead')
+    return []
+  }
+}
+
+/** 只有完整读出快照后才通知界面恢复可写状态。 */
 export function restore() {
   try {
     const d = load()
-    const read: unknown = JSON.parse(value('read') ?? '[]')
-    if (!Array.isArray(read) || !read.every((id) => typeof id === 'string'))
-      throw Error('invalid read history')
+    const read = parseReadPreference(value('read'))
     snapshot = {
       favorites: readFavorites(d),
       history: d
@@ -217,7 +266,9 @@ export function restore() {
       failed: false,
     }
   } catch {
+    if (db) closeFailedDatabase(db)
     db = undefined
+    recordFault('dbRead')
     snapshot = { ...snapshot, failed: true }
   }
   notify()

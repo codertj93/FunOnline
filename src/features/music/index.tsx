@@ -3,14 +3,16 @@
  *
  * 拆分架构：
  * - Music（本文件）：推荐 / 全部曲目 / 本地音乐 / 最近播放四分页原生滑动视图 + 双端本地音频导入与标签编辑；
+ *   推荐主卡并列真实曲名与画报期次副标题（PV07），本地音乐行直接露出收藏并将编辑/删除收纳至 48×48「更多」入口（PV12）；
  * - Playlist.tsx：歌单详情页；
  * - MiniPlayer.tsx：全局唯一悬浮迷你播放条；
  * - PlayerScreen.tsx：全屏黑胶唱机播放器；
  * - Queue.tsx：半屏播放队列抽屉。
  */
 import { useState } from 'react'
-import { Platform, Text, View } from 'react-native'
+import { Platform, StyleSheet, Text, View } from 'react-native'
 import { router } from 'expo-router'
+import Svg, { Circle } from 'react-native-svg'
 import { art, tracks, useCatalog } from '@/data/catalog'
 import { editionTracks, useIssueIndex } from '@/data/editions'
 import {
@@ -51,6 +53,7 @@ import {
   Empty,
   HomeBar,
   Icon,
+  radii,
   SafeScreen,
   Segments,
   Tap,
@@ -68,6 +71,7 @@ import {
   QueueIcon,
   Trash,
 } from '@/ui/icons'
+import { SpringPressable } from '@/ui/Motion'
 import { dialog, toast } from '@/ui/Overlay'
 import { Record as RecordArtwork, Sleeve } from '@/ui/Record'
 import { MusicSkeleton } from '@/ui/Skeleton'
@@ -84,6 +88,17 @@ export { Mini } from './MiniPlayer'
 export { Player } from './PlayerScreen'
 export { Playlist } from './Playlist'
 export { Queue } from './Queue'
+
+/** 三点「更多操作」矢量图标，用于本地音乐行收纳低频的编辑/删除动作（PV12）。 */
+function MoreDots({ color }: { color: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" accessible={false}>
+      <Circle cx={5.5} cy={12} r={1.8} fill={color} />
+      <Circle cx={12} cy={12} r={1.8} fill={color} />
+      <Circle cx={18.5} cy={12} r={1.8} fill={color} />
+    </Svg>
+  )
+}
 
 function playlist(id: string) {
   router.push({ pathname: '/music/playlist/[id]', params: { id } })
@@ -106,6 +121,7 @@ export function Music() {
   const [editingTrack, setEditingTrack] = useState<LocalTrack | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [editArtist, setEditArtist] = useState('')
+  const [expandedLocalId, setExpandedLocalId] = useState<string | null>(null)
   const pager = useTabPager(copy.tabs.length, index, set)
   const q = useCatalog('lists')
   const localTracks = useLocalTracks()
@@ -185,6 +201,7 @@ export function Music() {
   const handleImportFolder = () => runImport(importLocalAudioFolder)
 
   async function handleDeleteLocal(track: LocalTrack) {
+    setExpandedLocalId(null)
     const confirmed = await dialog.confirm({
       title: copy.deleteTrackTitle,
       message: copy.deleteTrackMessage(track.title),
@@ -201,6 +218,7 @@ export function Music() {
   }
 
   function startEdit(track: LocalTrack) {
+    setExpandedLocalId(null)
     setEditingTrack(track)
     setEditTitle(track.title)
     setEditArtist(track.artist)
@@ -263,69 +281,137 @@ export function Music() {
             local && t.sizeBytes > 0 ? formatFileSize(t.sizeBytes) : '',
             remote && t.genre ? t.genre : '',
           ].filter(Boolean)
+          const isExpandedLocal = local && tabIndex === 2 && expandedLocalId === id
           return (
-            <View style={[ts.row, ts.rule, { paddingVertical: 11 }]}>
-              <Tap
-                label={w.play + ' ' + t.title + ' ' + metaParts.join(' ')}
-                onPress={() => listen(tabQueue, i)}
-                style={[ts.row, { flex: 1, gap: 13, minHeight: 52 }]}
-              >
-                <View
-                  style={{
-                    width: 56,
-                    borderRadius: 28,
-                    overflow: 'hidden',
-                    backgroundColor: colors.dark,
-                    padding: 4,
-                  }}
+            <View style={ts.rule}>
+              <View style={[ts.row, { paddingVertical: 11, gap: 4 }]}>
+                <Tap
+                  label={w.play + ' ' + t.title + ' ' + metaParts.join(' ')}
+                  onPress={() => listen(tabQueue, i)}
+                  style={[ts.row, { flex: 1, gap: 13, minHeight: 52 }]}
                 >
-                  <View style={{ borderRadius: 24, overflow: 'hidden' }}>
-                    <Sleeve id={id} src={trackCoverSource(t)} />
+                  <View
+                    style={{
+                      width: 56,
+                      borderRadius: 28,
+                      overflow: 'hidden',
+                      backgroundColor: colors.dark,
+                      padding: 4,
+                    }}
+                  >
+                    <View style={{ borderRadius: 24, overflow: 'hidden' }}>
+                      <Sleeve id={id} src={trackCoverSource(t)} />
+                    </View>
                   </View>
-                </View>
-                <View style={{ flex: 1, gap: 3 }}>
-                  <View style={[ts.row, { gap: 6 }]}>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        ts.label,
-                        { flexShrink: 1 },
-                        selected && { color: colors.green },
-                      ]}
-                    >
-                      {t.title}
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <View style={[ts.row, { gap: 6 }]}>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          ts.label,
+                          { flexShrink: 1 },
+                          selected && { color: colors.green },
+                        ]}
+                      >
+                        {t.title}
+                      </Text>
+                      {local ? (
+                        <Badge text={t.format} />
+                      ) : remote ? (
+                        <Badge text={w.liveBadge} />
+                      ) : null}
+                    </View>
+                    <Text numberOfLines={1} style={ts.caption}>
+                      {metaParts.join(' · ')}
                     </Text>
-                    {local ? (
-                      <Badge text={t.format} />
-                    ) : remote ? (
-                      <Badge text={w.liveBadge} />
-                    ) : null}
                   </View>
-                  <Text numberOfLines={1} style={ts.caption}>
-                    {metaParts.join(' · ')}
-                  </Text>
-                </View>
-              </Tap>
-              {local && tabIndex === 2 ? (
-                <View style={[ts.row, { gap: 0 }]}>
-                  <Icon
-                    icon={Edit}
-                    size={18}
-                    color={colors.muted}
-                    label={copy.editTrackTitle}
-                    onPress={() => startEdit(t)}
-                  />
-                  <Icon
-                    icon={Trash}
-                    size={18}
-                    color={colors.muted}
-                    label={w.remove}
-                    onPress={() => void handleDeleteLocal(t)}
-                  />
-                </View>
-              ) : (
+                </Tap>
+                {/* 本地音乐直接露出与全部曲目同态的收藏按钮，编辑/删除收纳进单个 48×48 更多入口（PV12） */}
                 <Like kind="tracks" id={id} />
-              )}
+                {local && tabIndex === 2 ? (
+                  <SpringPressable
+                    label={w.moreActions}
+                    selected={isExpandedLocal}
+                    haptic
+                    scaleTo={0.9}
+                    onPress={() =>
+                      setExpandedLocalId((prev) => (prev === id ? null : id))
+                    }
+                    style={{
+                      width: 48,
+                      height: 48,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <MoreDots
+                      color={isExpandedLocal ? colors.green : colors.muted}
+                    />
+                  </SpringPressable>
+                ) : null}
+              </View>
+              {isExpandedLocal ? (
+                <View
+                  style={[
+                    ts.row,
+                    {
+                      paddingLeft: 69,
+                      paddingBottom: 12,
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    },
+                  ]}
+                >
+                  <SpringPressable
+                    label={copy.editTrackTitle}
+                    haptic
+                    scaleTo={0.96}
+                    onPress={() => startEdit(t)}
+                    style={[
+                      ts.row,
+                      {
+                        minHeight: 44,
+                        paddingHorizontal: 14,
+                        gap: 6,
+                        borderRadius: radii.chip,
+                        borderCurve: 'continuous',
+                        backgroundColor: colors.tint,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: colors.line,
+                      },
+                    ]}
+                  >
+                    <Edit size={16} color={colors.ink} />
+                    <Text style={[ts.note, { color: colors.ink }]}>
+                      {copy.editTrackTitle}
+                    </Text>
+                  </SpringPressable>
+                  <SpringPressable
+                    label={w.remove}
+                    haptic
+                    scaleTo={0.96}
+                    onPress={() => void handleDeleteLocal(t)}
+                    style={[
+                      ts.row,
+                      {
+                        minHeight: 44,
+                        paddingHorizontal: 14,
+                        gap: 6,
+                        borderRadius: radii.chip,
+                        borderCurve: 'continuous',
+                        backgroundColor: colors.tint,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: colors.line,
+                      },
+                    ]}
+                  >
+                    <Trash size={16} color={colors.red} />
+                    <Text style={[ts.note, { color: colors.red }]}>
+                      {w.remove}
+                    </Text>
+                  </SpringPressable>
+                </View>
+              ) : null}
             </View>
           )
         }}
@@ -462,10 +548,12 @@ export function Music() {
               </View>
               <View style={{ gap: 5, flexShrink: 1 }}>
                 <Text style={[ts.eyebrow, { color: colors.green }]}>
-                  VOL. {String(issue + 1).padStart(2, '0')}
+                  {copy.issueNumber(issue)}
                 </Text>
-                <Text style={ts.feature}>{title}</Text>
-                <Text style={ts.caption}>{copy.issue}</Text>
+                <Text style={ts.feature}>{featured.title}</Text>
+                <Text style={ts.caption}>
+                  {copy.issue} · {title}
+                </Text>
                 <View style={[ts.row, { gap: 6, marginTop: 5 }]}>
                   <Play active size={15} color={colors.green} />
                   <Text style={[ts.label, { color: colors.green }]}>

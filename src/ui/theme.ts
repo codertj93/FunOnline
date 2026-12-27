@@ -56,6 +56,9 @@ export const lightPalette = {
   darkSurface: '#24262A',
   lime: '#FF9965',
   red: '#B22F24',
+  /** 实心高危按钮填充与前景令牌（PV04：与文字色拆分，确保 WCAG AA ≥ 4.5:1） */
+  dangerFill: '#B22F24',
+  onDanger: '#FFFFFF',
   soft: '#F2E6DA',
   shimmer: '#E6E3D9',
   sheet: '#FAF8F2',
@@ -80,7 +83,11 @@ export const darkPalette: Record<keyof typeof lightPalette, string> = {
   dark: '#0C0E11',
   darkSurface: '#22262D',
   lime: '#FFAD80',
+  /** 深色纯文字警示色（对深底 #121417 / #1B1F25 对比度 ≥ 5.5:1） */
   red: '#E56B5B',
+  /** 深色实心破坏性按钮背景与白字前景（PV04：#FFFFFF on #B83426 约 5.79:1 ≥ 4.5:1） */
+  dangerFill: '#B83426',
+  onDanger: '#FFFFFF',
   soft: '#33241D',
   shimmer: '#232830',
   sheet: '#1B1F25',
@@ -127,13 +134,18 @@ const useThemeStore = create<{ mode: ThemeMode }>(() => ({
   mode: readJsonPref('appTheme', parseThemeMode),
 }))
 
-/** 切换全局应用主题并同步写入本机 SQLite 偏好。 */
-export function setThemeMode(mode: ThemeMode) {
-  if (!validModes.includes(mode)) return
-  useThemeStore.setState({ mode })
+/**
+ * 切换全局应用主题并同步写入本机 SQLite 偏好。
+ * 写入失败时返回 false、按 themeWrite 独立记账并保留原持久化状态，避免假成功（E03 / E22）。
+ */
+export function setThemeMode(mode: ThemeMode): boolean {
+  if (!validModes.includes(mode)) return false
   if (!writeJsonPref('appTheme', mode)) {
-    recordFault('audioSnapshot')
+    recordFault('themeWrite')
+    return false
   }
+  useThemeStore.setState({ mode })
+  return true
 }
 
 /** 读取当前用户设置的主题模式（system / light / dark）。 */

@@ -319,9 +319,13 @@ export function Icon({
             borderRadius: 20,
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: night
-              ? '0 4px 14px rgba(0, 0, 0, 0.28)'
-              : '0 2px 8px rgba(32, 31, 27, 0.07)',
+            // 仅在 iOS 叠加轻柔阴影，避免 Android Fabric 半透明遮罩下出现方形阴影伪影（PV05）
+            boxShadow:
+              Platform.OS === 'ios'
+                ? night
+                  ? '0 4px 14px rgba(0, 0, 0, 0.28)'
+                  : '0 2px 8px rgba(32, 31, 27, 0.07)'
+                : undefined,
           }}
         >
           <Glyph size={size} strokeWidth={1.85} color={iconColor} active={solid} />
@@ -352,11 +356,11 @@ export function Button({
   loading?: boolean
   icon?: AppIcon
 }) {
-  const { colors, styles } = useTheme()
+  const { colors, isDark, styles } = useTheme()
   const bg = plain
     ? 'transparent'
     : danger
-      ? colors.red
+      ? colors.dangerFill
       : soft
         ? colors.tint
         : colors.green
@@ -367,7 +371,7 @@ export function Button({
     : soft
       ? colors.ink
       : danger
-        ? '#FFFFFF'
+        ? colors.onDanger
         : colors.onPrimary
 
   return (
@@ -394,8 +398,14 @@ export function Button({
           color={fg}
           trackColor={
             plain || soft
-              ? 'rgba(172, 57, 23, 0.18)'
-              : 'rgba(255, 255, 255, 0.25)'
+              ? isDark
+                ? 'rgba(255, 153, 101, 0.24)'
+                : 'rgba(172, 57, 23, 0.18)'
+              : danger
+                ? 'rgba(255, 255, 255, 0.30)'
+                : isDark
+                  ? 'rgba(26, 20, 16, 0.24)'
+                  : 'rgba(255, 255, 255, 0.28)'
           }
         />
       ) : Glyph ? (

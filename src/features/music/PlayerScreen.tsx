@@ -159,7 +159,15 @@ export function Player() {
       else prepare(editionTracks, editionTracks.indexOf(seedId))
     }
   }, [seedId, editionTrackIds])
-  if (!t) return <Queue />
+  // 深链 /player 在会话为空时回落到夜间队列，避免白纸队列配浅色导航栏图标；
+  // 外层深底保证状态栏/导航栏浅色图标在遮罩上方仍有足够对比度。
+  if (!t) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#121315' }}>
+        <Queue paperOverride="night" />
+      </View>
+    )
+  }
 
   const diameter = split
     ? Math.min(

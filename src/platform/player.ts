@@ -1,12 +1,15 @@
 /**
- * 全局根级音频播放会话引擎（M1–M2 · 封装 expo-audio 与 Zustand 状态投影）
+ * 全局根级音频播放会话引擎（M1–M2 / E14 · 封装 expo-audio 与 Zustand 状态投影）
  *
  * 核心设计约束：
- * 1. 全局仅维护单一 AudioPlayer 实例，通过递增 generation 代次号彻底隔绝切歌后的迟到异步回调；
- * 2. 内测样本无后台播放授权，AppState 离开前台即释放播放实例并落盘当前进度，重启仅恢复暂停态；
- * 3. Android 端当 enableBackgroundPlayback=false 时不激活系统锁屏媒体服务，避免无后台服务声明报错；
- * 4. 连续播放失败达到队列长度后自动熔断，杜绝全队列失效死循环。
+ * 1. 全局仅维护单一 AudioPlayer 实例，通过递增 generation 代次号彻底隔绝切歌或取消后的迟到异步回调；
+ * 2. 端到端加载总预算（E14）：从 `start()` 入口立即计时（远端 12000ms、本地 8000ms），
+ *    完整覆盖 `loadAudio()`、`resolveTrackSource()`、`setAudioModeAsync()`、`setIsAudioActiveAsync()` 与首帧缓冲；
+ * 3. 内测样本无后台播放授权，AppState 离开前台即释放播放实例并落盘当前进度，重启仅恢复暂停态；
+ * 4. 冷启恢复队列（E14）：部分远端曲目因换批或清足迹缺失时，优雅保留其余有效曲目并修正下标，仅全部缺失才回落空队列；
+ * 5. 连续播放失败严格以单轮队列长度为熔断上限，区分网络流与单曲错误，杜绝全队列失效死循环。
  */
+import { subscribeSourceRights } from '@/data/sourceRights'
 import { recordFault } from '@/platform/diagnostics'
 import { Asset } from 'expo-asset'
 import { AppState, Platform } from 'react-native'
@@ -25,6 +28,12 @@ import { forgetRecent, recordListen, useRecents } from '@/data/visits'
 import { value, persist } from '@/data/library'
 import { advance, type Order } from '@/data/rules'
 
+export type PlaybackErrorKind = 'network' | 'track' | null
+
+/** 远端流媒体与本地音频的端到端启动总预算（毫秒，含准备期与首帧缓冲 · E14）。 */
+export const REMOTE_START_TIMEOUT_MS = 12000
+export const LOCAL_START_TIMEOUT_MS = 8000
+
 type State = {
   ids: string[]
   order: Order
@@ -33,12 +42,20 @@ type State = {
   duration: number
   playing: boolean
   failed: boolean
+  errorKind: PlaybackErrorKind
   loading: boolean
   dismissed: boolean
 }
 const blank = (index = 0): Order => ({ index, history: [], remaining: [] })
+
+/**
+ * 冷启恢复本机播放快照（E14）：
+ * - 拒绝重复 ID 或损坏结构；
+ * - 若部分远端曲目因换批/清足迹已不在目录中但队列仍有可用项，优雅过滤保留有效曲目并修正 `index`（保持暂停态）；
+ * - 仅当队列全部曲目缺失时才回落空队列。
+ */
 function restore(): State {
-  const empty = {
+  const empty: State = {
     ids: [],
     order: blank(),
     position: 0,
@@ -46,38 +63,62 @@ function restore(): State {
     mode: 0,
     playing: false,
     failed: false,
+    errorKind: null,
     loading: false,
     dismissed: false,
   }
   try {
     const v = JSON.parse(value('session') ?? 'null')
-    const available = new Set(allTracks().map(track => track.id))
     if (
-      v &&
-      Array.isArray(v.ids) &&
-      v.ids.length <= available.size &&
-      new Set(v.ids).size === v.ids.length &&
-      v.ids.every((id: unknown) => typeof id === 'string' && available.has(id)) &&
-      Number.isInteger(v.index) &&
-      v.ids[v.index] &&
-      [0, 1, 2].includes(v.mode) &&
-      Number.isFinite(v.position)
+      !v ||
+      typeof v !== 'object' ||
+      !Array.isArray(v.ids) ||
+      v.ids.length === 0 ||
+      !v.ids.every((id: unknown) => typeof id === 'string') ||
+      new Set(v.ids).size !== v.ids.length ||
+      !Number.isInteger(v.index) ||
+      v.index < 0 ||
+      v.index >= v.ids.length ||
+      ![0, 1, 2].includes(v.mode) ||
+      !Number.isFinite(v.position)
     ) {
+      return empty
+    }
+    const available = new Set(allTracks().map((track) => track.id))
+    const surviving = (v.ids as string[]).filter((id) => available.has(id))
+    if (surviving.length === 0) return empty
+
+    const activeId = v.ids[v.index] as string
+    const keptIndex = surviving.indexOf(activeId)
+    if (keptIndex >= 0) {
       return {
         ...empty,
-        ids: v.ids,
-        order: blank(v.index),
+        ids: surviving,
+        order: blank(keptIndex),
         position: Math.max(0, v.position),
         mode: v.mode,
         dismissed: Boolean(v.dismissed),
       }
     }
+    // 原在播曲目已失效：顺延到原位置之后的最近可用项（或末尾），重置进度为 0 并保持暂停态
+    const priorSurviving = (v.ids as string[])
+      .slice(0, v.index)
+      .filter((id) => available.has(id)).length
+    const fallbackIndex = Math.min(priorSurviving, surviving.length - 1)
+    return {
+      ...empty,
+      ids: surviving,
+      order: blank(fallbackIndex),
+      position: 0,
+      mode: v.mode,
+      dismissed: Boolean(v.dismissed),
+    }
   } catch {
     recordFault('audioSnapshot')
     return empty
   }
-  return empty
 }
+
 export const useSession = create<State>(() => restore())
 const { getState: get, setState: set } = useSession
 retainQueue(get().ids)
@@ -138,6 +179,20 @@ function interrupt() {
 }
 
 export function mountPlayer() {
+  // 撤回后保留其他队列项，当前曲失效时只切换指针，不能自动起播下一首。
+  const unsubscribeRights = subscribeSourceRights((source, disabled) => {
+    if (!disabled || source !== 'audius') return
+    const state = get()
+    const ids = state.ids.filter(id => !id.startsWith('live_audius_'))
+    if (ids.length === state.ids.length) return
+    const index = ids.indexOf(state.ids[state.order.index])
+    if (index < 0) {
+      dispose()
+      set({ ids, order: blank(0), position: 0, duration: 0, playing: false, loading: false,
+        failed: false, errorKind: null, dismissed: state.dismissed || !ids.length })
+    } else set({ ids, order: blank(index) })
+    checkpoint()
+  })
   const unsubscribe = subscribeScenario(() => {
     if (scenario() === 'audio') interrupt()
   })
@@ -147,6 +202,7 @@ export function mountPlayer() {
     if (!foreground) interrupt()
   })
   return () => {
+    unsubscribeRights()
     unsubscribe()
     sub.remove()
     set({ playing: false, loading: false })
@@ -208,35 +264,55 @@ async function resolveTrackSource(
   return file
 }
 
-/** 只在本轮内累计加载失败次数，手动换歌、重试及自然结束均开启新一轮。 */
+/**
+ * 启动当前曲目播放（E14）：
+ * - 从入口即启动总超时预算定时器（远端 12000ms、本地 8000ms），覆盖准备期全部异步步骤；
+ * - 只在本轮内累计失败次数，严格以队列长度为上限，手动换歌/重试/自然结束均开启新一轮；
+ * - 任意切歌、取消或退后台都会递增 `generation`，确保旧代次绝不可起播或覆盖状态。
+ */
 async function start(position = 0, failedCount = 0) {
   const t = current(get())
   if (!t || scenario() === 'audio') return
   dispose()
   const token = generation
-  const fail = () => {
+  const isRemote = 'streamUrl' in t
+  const defaultErrorKind: PlaybackErrorKind = isRemote ? 'network' : 'track'
+  const budgetMs = isRemote ? REMOTE_START_TIMEOUT_MS : LOCAL_START_TIMEOUT_MS
+
+  const fail = (kind: PlaybackErrorKind = defaultErrorKind) => {
     if (token !== generation) return
     const { ids, order } = get()
     dispose()
-    // 失效时按队列逐一排查，避免单曲循环或随机模式重复命中坏曲。
+    // 失效时按队列逐一排查，严格不超过一轮（failedCount + 1 < ids.length），避免单曲循环或随机模式重复命中坏曲。
     if (failedCount + 1 < ids.length && foreground) {
       set({ order: blank((order.index + 1) % ids.length) })
       void start(0, failedCount + 1)
       return
     }
-    set({ failed: true, playing: false, loading: false })
+    set({ failed: true, errorKind: kind, playing: false, loading: false })
   }
+
   set({
     position,
     duration: 0,
     playing: false,
     failed: false,
+    errorKind: null,
     loading: foreground,
   })
   checkpoint()
   if (!foreground) return
+
+  // 入口即启动端到端总超时预算，覆盖 loadAudio / resolveTrackSource / setAudioModeAsync / setIsAudioActiveAsync 与首帧就绪
+  deadline = setTimeout(() => {
+    if (token === generation && get().loading) {
+      recordFault('audioSession')
+      fail(defaultErrorKind)
+    }
+  }, budgetMs)
+
   try {
-    // 仅在用户触发播放时解析原生模块与本地资源。首次加载完成前可能已切歌或离开前台。
+    // 仅在用户触发播放时解析原生模块与本地资源。首次加载完成前可能已切歌、超时或离开前台。
     const [audio, source] = await Promise.all([
       loadAudio(),
       resolveTrackSource(t),
@@ -263,7 +339,7 @@ async function start(position = 0, failedCount = 0) {
     let started = false
     let heardAt: number | undefined
     const ready = async () => {
-      if (started || token !== generation) return
+      if (started || token !== generation || !foreground) return
       started = true
       try {
         const length =
@@ -271,7 +347,7 @@ async function start(position = 0, failedCount = 0) {
         if (length) set({ duration: length })
         if (position && (!length || position < length)) await p.seekTo(position)
         else if (position) set({ position: 0 })
-        if (token !== generation) return
+        if (token !== generation || !foreground) return
         // Android 端需配置 enableBackgroundPlayback: true 才能启动锁屏前台服务，样本期仅在 iOS 启用前台锁屏元数据
         if (Platform.OS !== 'android') {
           p.setActiveForLockScreen(true, {
@@ -280,19 +356,21 @@ async function start(position = 0, failedCount = 0) {
           })
         }
         clearTimeout(deadline)
+        deadline = undefined
         p.play()
-        set({ loading: false })
+        set({ loading: false, errorKind: null })
       } catch {
+        if (token !== generation) return
         recordFault('audioSession')
-        fail()
+        fail(defaultErrorKind)
       }
     }
     p.addListener('playbackStatusUpdate', (status) => {
       if (token !== generation) return
       // 原生加载或播放失败时 isLoaded 通常为 false，必须优先于 !isLoaded 拦截以即时熔断。
-      if (status.error) {
+      if (status.error || status.playbackState === 'failed') {
         recordFault('audioSession')
-        fail()
+        fail(defaultErrorKind)
         return
       }
       if (status.didJustFinish) {
@@ -329,41 +407,36 @@ async function start(position = 0, failedCount = 0) {
       })
       if (paused || Date.now() - lastSaved >= 10000) checkpoint()
     })
-    deadline = setTimeout(
-      () => {
-        if (token === generation && get().loading) fail()
-      },
-      'streamUrl' in t ? 12000 : 8000,
-    )
     // 防御同步失败：若底层在注册监听前已进入失败态，立即熔断而非苦等超时。
     const initial = p.currentStatus
     if (initial?.error || initial?.playbackState === 'failed') {
       recordFault('audioSession')
-      fail()
+      fail(defaultErrorKind)
       return
     }
     if (p.isLoaded) void ready()
   } catch {
+    if (token !== generation) return
     recordFault('audioSession')
-    fail()
+    fail(defaultErrorKind)
   }
 }
 /** 只返回实际播放过的曲目，按最近收听时间倒序排列。 */
 export function useRecentSongs() {
-  const songs = useRecents(state => state.songs)
-  const available = new Set(allTracks().map(track => track.id))
-  return songs.map(row => row.id).filter(id => available.has(id))
+  const songs = useRecents((state) => state.songs)
+  const available = new Set(allTracks().map((track) => track.id))
+  return songs.map((row) => row.id).filter((id) => available.has(id))
 }
 
 function validQueue(ids: string[], index: number) {
-  const available = new Set(allTracks().map(track => track.id))
+  const available = new Set(allTracks().map((track) => track.id))
   return (
     Number.isInteger(index) &&
     index >= 0 &&
     index < ids.length &&
     ids.length <= available.size &&
     new Set(ids).size === ids.length &&
-    ids.every(id => available.has(id))
+    ids.every((id) => available.has(id))
   )
 }
 
@@ -384,6 +457,7 @@ export function purgeTrackFromSession(id: string) {
       playing: false,
       loading: false,
       failed: false,
+      errorKind: null,
       dismissed: true,
     })
     checkpoint()
@@ -399,6 +473,7 @@ export function purgeTrackFromSession(id: string) {
       playing: false,
       loading: false,
       failed: false,
+      errorKind: null,
     })
     checkpoint()
     return
@@ -420,6 +495,7 @@ export function prepare(ids: string[], index: number) {
     position: same ? state.position : 0,
     duration: same ? state.duration : 0,
     failed: false,
+    errorKind: null,
     playing: false,
     loading: false,
   })
@@ -462,12 +538,18 @@ export function play(ids: string[], index: number) {
   const old = get()
   // 从收藏、推荐或最近播放重选同一首时只替换顺序，避免重建引擎丢失进度。
   if (old.ids[old.order.index] === ids[index]) {
-    const sameQueue = ids.length === old.ids.length &&
-      ids.every((id, i) => id === old.ids[i])
+    const sameQueue =
+      ids.length === old.ids.length && ids.every((id, i) => id === old.ids[i])
     if (!sameQueue || old.dismissed) {
-      set(sameQueue ? { dismissed: false } : {
-        ids: ids.slice(), order: blank(index), dismissed: false,
-      })
+      set(
+        sameQueue
+          ? { dismissed: false }
+          : {
+              ids: ids.slice(),
+              order: blank(index),
+              dismissed: false,
+            },
+      )
       checkpoint()
     }
     if (!old.playing && !old.loading) toggle()
@@ -529,7 +611,7 @@ export function toggle() {
 /** 主动关闭首页迷你播放条：立即停止播放并释放音频实例，同时持久化隐藏态直至用户再次播放。 */
 export function dismiss() {
   dispose()
-  set({ playing: false, loading: false, dismissed: true })
+  set({ playing: false, loading: false, errorKind: null, dismissed: true })
   checkpoint()
 }
 export function chooseMode(mode: number) {
@@ -558,7 +640,7 @@ export function seek(position: number) {
     .catch(() => {
       if (token === generation && sequence === seekSequence) {
         dispose()
-        set({ playing: false, failed: true })
+        set({ playing: false, failed: true, errorKind: 'track' })
       }
     })
 }

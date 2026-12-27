@@ -10,6 +10,8 @@
 const { withGradleProperties } = require('expo/config-plugins')
 
 const overrides = [
+  // 双端页面均按系统栏 inset 设计；显式开启 RN edge-to-edge，避免模板默认值变化导致旧 Android 版本退回内容不透明裁切。
+  ['edgeToEdgeEnabled', 'true'],
   ['expo.useLegacyPackaging', 'true'],
   ['android.enableShrinkResourcesInReleaseBuilds', 'true'],
   ['expo.gif.enabled', 'false'],

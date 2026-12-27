@@ -1,7 +1,18 @@
-/** N1 · 文章、图片与伴读。主题、字号和阅读位置独立于路由，浏览其他浮层不重建正文。 */
+/**
+ * N1 · 文章、图片与伴读详情页（src/features/news/Article.tsx）
+ *
+ * 交互与视觉约束：
+ * 1. PV01：通过 resolveReaderTheme(theme, appDark) 统一驱动正文、状态栏、Like（paperTheme）与 ReaderDock（paperTheme），
+ *    确保暗色 App 下的暖纸/素白模式心形、面板与伴读队列均具备高对比度；
+ * 2. PV11：窄屏或大字号（width < 390 || fontScale > 1.3）浏览个人随笔时将编辑/删除收纳进「更多操作」轻量菜单，
+ *    避免 4 个 48pt 顶栏按钮挤压标题；滚动位置通过 ref 记录并配合 useMemo 稳定左右翻篇手势，避免停滚触发多余重建；
+ * 3. PV14：无自有配图而回退展示所属期次画报摄影图时，在图注清晰标注「本期画报配图」并保留期次关联与看大图能力；
+ * 4. 主题、字号和阅读位置独立于路由，浏览浮层或翻篇绝不自动切歌或抢播。
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Linking,
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -9,6 +20,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
+import { PanelOverlay } from '@/ui/PanelOverlay'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, {
   useAnimatedScrollHandler,
@@ -20,7 +32,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets'
 import { router, Stack, useLocalSearchParams, usePathname } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
-import Svg, { Path } from 'react-native-svg'
+import Svg, { Circle, Path } from 'react-native-svg'
 import { articles } from '@/data/catalog'
 import {
   articleCoverSource,
@@ -31,6 +43,7 @@ import {
 import type { CatalogArticle } from '@/data/liveSources'
 import {
   deleteLocalNote,
+  isCoverUriReferenced,
   noteCoverSource,
   useLocalNotes,
   type LocalNote,
@@ -57,12 +70,22 @@ import { w } from '@/ui/words'
 import { usePhotoOrigin } from '../photoOrigin'
 import { back, Like, Gone } from '../library/shared'
 import { copy } from './copy'
-import { readingList, sectionNumber } from './model'
+import { readingList, resolveReaderTheme, sectionNumber } from './model'
 import { useReaderSettings } from './preferences'
 import { ReaderTools, papers } from './ReaderTools'
 import { ReaderDock, SuggestedSong } from './ReaderDock'
 
 const photographed = new Set(readingList(articles, 1).map((a) => a.id))
+/** 按稿件 ID 记住正文滚动锚点（上限 64 篇），停滚记录不触发 React 重渲染或手势重建（PV11）。 */
+const articleScrollOffsets = new Map<string, number>()
+
+function rememberArticleOffset(articleId: string, y: number) {
+  if (articleScrollOffsets.size >= 64 && !articleScrollOffsets.has(articleId)) {
+    const oldest = articleScrollOffsets.keys().next().value
+    if (oldest !== undefined) articleScrollOffsets.delete(oldest)
+  }
+  articleScrollOffsets.set(articleId, y)
+}
 
 /** 旧收藏与深链只传稿件 ID，直接阅读默认走完整精选列表（兼容实时文章、收藏快照与个人随笔）。 */
 export function Article() {
@@ -123,17 +146,15 @@ export function Article() {
   const index = items.findIndex((item) => item.id === selectedId)
   const { frame, usable: width, fontScale } = usePane()
   const insets = useSafeAreaInsets()
-  const { isDark: appDark } = useTheme()
+  const { isDark: appDark, colors } = useTheme()
   const { theme, size } = useReaderSettings()
-  const effectiveTheme = appDark && theme === 'white' ? 'night' : theme
+  const effectiveTheme = resolveReaderTheme(theme, appDark)
   const dark = effectiveTheme === 'night'
   const { ink, paper, muted, accent } = papers[effectiveTheme]
   const [showTools, setShowTools] = useState(false)
+  const [showNoteActions, setShowNoteActions] = useState(false)
   const [dockHeight, setDockHeight] = useState(64)
   const origin = usePhotoOrigin()
-  const [offsets, setOffsets] = useState<ReadonlyMap<string, number>>(
-    () => new Map(),
-  )
   const [startY, setStartY] = useState(0)
   const initialContentOffset = useMemo(() => ({ x: 0, y: startY }), [startY])
   const entry = items[index]
@@ -156,46 +177,51 @@ export function Article() {
       const next = items[target]
       offsetX.set(0)
       if (!next) return
-      const y = offsets.get(next.id) ?? 0
+      const y = articleScrollOffsets.get(next.id) ?? 0
       contentHeight.set(0)
       scrollY.set(y)
       setStartY(y)
+      setShowNoteActions(false)
       setSelection({ routeId: id, currentId: next.id })
     },
-    [id, items, offsetX, scrollY, contentHeight, offsets],
+    [id, items, offsetX, scrollY, contentHeight],
   )
 
-  // 斜向手势留给正文纵滚，左右边缘留给系统返回。工作线程只捕获相邻稿件的可用性。
+  // 斜向手势留给正文纵滚，左右边缘留给系统返回。通过 useMemo 稳定手势实例，减少滚动停靠后的多余重建（PV11）。
   const previous = items[index - 1]
   const next = items[index + 1]
   const canBack = !!previous
   const canAdvance = !!next
-  const swipe = Gesture.Pan()
-    .hitSlop({ left: -24, right: -24 })
-    .activeOffsetX([-20, 20])
-    .failOffsetY([-15, 15])
-    .onUpdate((e) => {
-      const allowed = e.translationX > 0 ? canBack : canAdvance
-      if (!reduced) offsetX.set(e.translationX * (allowed ? 0.34 : 0.12))
-    })
-    .onEnd((e, success) => {
-      const forward = e.translationX < 0
-      const dx = Math.abs(e.translationX)
-      if (
-        success &&
-        (forward ? canAdvance : canBack) &&
-        dx > 1.5 * Math.abs(e.translationY) &&
-        (dx > width * 0.25 ||
-          (dx > 36 &&
-            e.velocityX * e.translationX > 0 &&
-            Math.abs(e.velocityX) > 650))
-      ) {
-        scheduleOnRN(turn, forward ? index + 1 : index - 1)
-      }
-    })
-    .onFinalize(() => {
-      offsetX.set(withTiming(0, { duration: 160 }))
-    })
+  const swipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .hitSlop({ left: -24, right: -24 })
+        .activeOffsetX([-20, 20])
+        .failOffsetY([-15, 15])
+        .onUpdate((e) => {
+          const allowed = e.translationX > 0 ? canBack : canAdvance
+          if (!reduced) offsetX.set(e.translationX * (allowed ? 0.34 : 0.12))
+        })
+        .onEnd((e, success) => {
+          const forward = e.translationX < 0
+          const dx = Math.abs(e.translationX)
+          if (
+            success &&
+            (forward ? canAdvance : canBack) &&
+            dx > 1.5 * Math.abs(e.translationY) &&
+            (dx > width * 0.25 ||
+              (dx > 36 &&
+                e.velocityX * e.translationX > 0 &&
+                Math.abs(e.velocityX) > 650))
+          ) {
+            scheduleOnRN(turn, forward ? index + 1 : index - 1)
+          }
+        })
+        .onFinalize(() => {
+          offsetX.set(withTiming(0, { duration: 160 }))
+        }),
+    [canAdvance, canBack, index, offsetX, reduced, turn, width],
+  )
   const shift = useAnimatedStyle(() => ({
     transform: [{ translateX: offsetX.get() }],
   }))
@@ -254,6 +280,16 @@ export function Article() {
     !isLocal && 'license' in entry && entry.license ? entry.license : null
   const horizontal = width < 360 ? 17 : 24
   const bottom = Math.max(12, insets.bottom)
+  // PV11：窄屏或大字号下将个人随笔的编辑/删除收纳进「更多操作」，避免顶栏 4 钮挤压标题
+  const compactNoteActions = isLocal && (width < 390 || fontScale > 1.3)
+  const leftSlotWidth = compactNoteActions || width < 390 ? 48 : 96
+  const editionTitle = edition
+    ? edition.coverTitle ||
+      editionCopy.covers[
+        curatedEditions.indexOf(edition) % editionCopy.covers.length
+      ]
+    : undefined
+
   async function handleDeleteNote() {
     if (!isLocal) return
     const confirmed = await dialog.confirm({
@@ -265,19 +301,20 @@ export function Article() {
     })
     if (!confirmed) return
     if (deleteLocalNote(entry.id)) {
-      void deleteNoteCoverFile(entry.coverUri)
+      void deleteNoteCoverFile(entry.coverUri, {
+        keepIfReferenced: isCoverUriReferenced,
+      })
       toast.show({ title: copy.noteDeleted, tone: 'info' })
       back()
     }
   }
   function saveAnchor(e: NativeSyntheticEvent<NativeScrollEvent>) {
     const y = Math.max(0, e.nativeEvent.contentOffset.y)
-    setOffsets((old) =>
-      old.get(entry.id) === y ? old : new Map(old).set(entry.id, y),
-    )
+    rememberArticleOffset(entry.id, y)
   }
 
   return (
+    <>
     <SafeAreaView
       edges={['top', 'left', 'right']}
       style={[frame, { flex: 1, backgroundColor: paper }]}
@@ -285,14 +322,17 @@ export function Article() {
       <Stack.Screen options={{ statusBarStyle: dark ? 'light' : 'dark' }} />
       <StatusBar style={dark ? 'light' : 'dark'} />
       <View style={[s.spread, styles.bar]}>
-        <View style={{ width: 96 }}>
+        <View style={{ width: leftSlotWidth }}>
           <Icon label={w.back} icon={ChevronLeft} color={ink} onPress={back} />
         </View>
-        <Text style={[s.label, { color: ink, flex: 1, textAlign: 'center' }]}>
+        <Text
+          numberOfLines={1}
+          style={[s.label, { color: ink, flex: 1, textAlign: 'center' }]}
+        >
           {copy.reading}
         </Text>
-        <View style={{ flexDirection: 'row' }}>
-          {isLocal ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          {isLocal && !compactNoteActions ? (
             <>
               <Icon
                 label={copy.editNote}
@@ -313,6 +353,19 @@ export function Article() {
               />
             </>
           ) : null}
+          {compactNoteActions ? (
+            <Tap
+              label={w.moreActions}
+              onPress={() => setShowNoteActions(true)}
+              style={styles.letter}
+            >
+              <Svg width={22} height={22} viewBox="0 0 24 24" accessible={false}>
+                <Circle cx={5} cy={12} r={1.85} fill={ink} />
+                <Circle cx={12} cy={12} r={1.85} fill={ink} />
+                <Circle cx={19} cy={12} r={1.85} fill={ink} />
+              </Svg>
+            </Tap>
+          ) : null}
           <Tap
             label={copy.font}
             onPress={() => setShowTools(true)}
@@ -329,7 +382,7 @@ export function Article() {
               />
             </Svg>
           </Tap>
-          <Like kind="articles" id={entry.id} dark={dark} />
+          <Like kind="articles" id={entry.id} paperTheme={effectiveTheme} />
         </View>
       </View>
       <Animated.View
@@ -437,16 +490,9 @@ export function Article() {
               {entry.body && isLocal && entry.coverUri
                 ? copy.figure(number, copy.customCoverBadge) + '　·　'
                 : photo && entry.body && !hasRemoteImage
-                  ? copy.figure(
-                      number,
-                      edition
-                        ? edition.coverTitle ||
-                            editionCopy.covers[
-                              curatedEditions.indexOf(edition) %
-                                editionCopy.covers.length
-                            ]
-                        : photo.title,
-                    ) + '　·　'
+                  ? (edition
+                      ? `${copy.editionPhotoCaption}　·　${copy.figure(number, editionTitle ?? photo.title)}`
+                      : copy.figure(number, photo.title)) + '　·　'
                   : ''}
               {sourceCaption}　·　{entry.date}
             </Text>
@@ -550,11 +596,81 @@ export function Article() {
             right: width < 351 ? 8 : 16,
           }}
         >
-          <ReaderDock seedId={seedId} queue={editionTrackIds} dark={dark} />
+          <ReaderDock
+            seedId={seedId}
+            queue={editionTrackIds}
+            paperTheme={effectiveTheme}
+          />
         </View>
       )}
-      {showTools && <ReaderTools close={() => setShowTools(false)} />}
     </SafeAreaView>
+    {showTools && <ReaderTools close={() => setShowTools(false)} />}
+    {showNoteActions && isLocal ? (
+      <PanelOverlay onClose={() => setShowNoteActions(false)}>
+        <Pressable
+          style={[StyleSheet.absoluteFill, { backgroundColor: '#12131540' }]}
+          accessibilityRole="button"
+          accessibilityLabel={w.close}
+          onPress={() => setShowNoteActions(false)}
+        />
+        <SafeAreaView
+          pointerEvents="box-none"
+          style={[frame, { flex: 1, alignItems: 'flex-end' }]}
+        >
+          <View
+            accessibilityViewIsModal
+            onAccessibilityEscape={() => setShowNoteActions(false)}
+            style={{
+              marginTop: 54,
+              marginHorizontal: 14,
+              minWidth: 188,
+              maxWidth: 260,
+              borderRadius: radii.modal,
+              borderCurve: 'continuous',
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: ink + '40',
+              backgroundColor: paper,
+              padding: 8,
+              gap: 4,
+            }}
+          >
+            <Tap
+              label={copy.editNote}
+              onPress={() => {
+                setShowNoteActions(false)
+                router.push({
+                  pathname: '/news/compose',
+                  params: { id: entry.id },
+                })
+              }}
+              style={[styles.menuRow]}
+            >
+              <Edit size={18} color={ink} />
+              <Text style={[s.label, { color: ink }]}>{copy.editNote}</Text>
+            </Tap>
+            <Tap
+              label={w.remove}
+              onPress={() => {
+                setShowNoteActions(false)
+                void handleDeleteNote()
+              }}
+              style={[styles.menuRow]}
+            >
+              <Trash size={18} color={dark ? '#FF8A7A' : colors.red} />
+              <Text
+                style={[
+                  s.label,
+                  { color: dark ? '#FF8A7A' : colors.red },
+                ]}
+              >
+                {w.remove}
+              </Text>
+            </Tap>
+          </View>
+        </SafeAreaView>
+      </PanelOverlay>
+    ) : null}
+    </>
   )
 }
 const styles = StyleSheet.create({
@@ -571,6 +687,15 @@ const styles = StyleSheet.create({
     height: 48,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 48,
+    paddingHorizontal: 12,
+    borderRadius: radii.chip,
+    borderCurve: 'continuous',
   },
   expand: {
     position: 'absolute',

@@ -31,6 +31,17 @@ const adapters = {
     tracks: [{ id: 't1', title: '内置示例', artist: '画报', pic: 0, seconds: 60, file: 1 }],
   },
   '@/data/library': {
+    persistNotes: (data, clearDraft) => {
+      const snapshot = new Map(prefStore)
+      try {
+        adapters['@/data/library'].persist('localNotes', data)
+        if (clearDraft) adapters['@/data/library'].persist('noteDraft', 'null')
+      } catch (error) {
+        prefStore.clear()
+        snapshot.forEach((value, key) => prefStore.set(key, value))
+        throw error
+      }
+    },
     value: (key) => prefStore.get(key),
     persist: (key, val) => {
       prefStore.set(key, val)

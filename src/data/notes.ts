@@ -5,11 +5,15 @@
  * 1. 所有随笔与未发布草稿均保存在本机 SQLite preferences（'localNotes' / 'noteDraft'），
  *    不依赖网络、不上传任何内容；
  * 2. 随笔稳定 ID 采用 note_<ts>_<rand> 格式，满足 SQLite favorites validId 规则，天然支持收藏与搜索；
- * 3. 纯函数 validateNote / formatNoteDate / parseNotes / parseDraft 独立导出，便于单测验证。
+ * 3. E01 跨稿隔离：更新已有随笔（命中 input.id）时绝不清除独立的新稿草稿（除非草稿本身属于该 input.id），
+ *    仅在新建随笔成功落盘后清除无 id 的新稿草稿；
+ * 4. E02 / E22 故障显式化：saveNoteDraft / clearNoteDraft 必须返回真实写入结果 boolean，
+ *    所有随笔/草稿读写与解析异常统一记入 notesWrite 故障域，绝不误计入 audioSnapshot；
+ * 5. E02 / E16 附件引用守卫：导出 isCoverUriReferenced，回收临时封面或旧封面时拒绝误删仍被引用的文件。
  */
 import { create } from 'zustand'
 import { art } from '@/data/catalog'
-import { persist, value } from '@/data/library'
+import { persist, persistNotes, value } from '@/data/library'
 import { forgetRecent } from '@/data/visits'
 import { recordFault } from '@/platform/diagnostics'
 
@@ -112,12 +116,12 @@ export function parseLocalNotes(raw: string | undefined): LocalNote[] {
       }))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   } catch {
-    recordFault('audioSnapshot')
+    recordFault('notesWrite')
     return []
   }
 }
 
-/** 解析未发布草稿缓存。 */
+/** 解析未发布草稿缓存，损坏 JSON 计入 notesWrite 故障域并安全回退 null。 */
 export function parseNoteDraft(raw: string | undefined): NoteDraft | null {
   if (!raw) return null
   try {
@@ -148,6 +152,7 @@ export function parseNoteDraft(raw: string | undefined): NoteDraft | null {
       savedAt: d.savedAt,
     }
   } catch {
+    recordFault('notesWrite')
     return null
   }
 }
@@ -156,13 +161,15 @@ const useNotesStore = create<{ notes: LocalNote[] }>(() => ({
   notes: parseLocalNotes(value('localNotes')),
 }))
 
-function commitNotes(notes: LocalNote[]): boolean {
+function commitNotes(notes: LocalNote[], published?: LocalNote, editing = false): boolean {
   try {
-    persist('localNotes', JSON.stringify(notes))
+    const draft = published && readNoteDraft()
+    const clearDraft = Boolean(draft && (editing ? draft.id === published?.id : !draft.id))
+    persistNotes(JSON.stringify(notes), clearDraft)
     useNotesStore.setState({ notes })
     return true
   } catch {
-    recordFault('audioSnapshot')
+    recordFault('notesWrite')
     return false
   }
 }
@@ -217,10 +224,10 @@ export function saveLocalNote(input: {
         updatedAt: now,
       }
       const next = [updated, ...existing.filter((n) => n.id !== input.id)]
-      if (!commitNotes(next)) return null
-      clearNoteDraft()
-      return updated
+      return commitNotes(next, updated, true) ? updated : null
     }
+    // 旧文可能已在另一入口删除，禁止将失效更新降格为新建并误清草稿。
+    return null
   }
 
   const created: LocalNote = {
@@ -235,9 +242,7 @@ export function saveLocalNote(input: {
     updatedAt: now,
     isLocal: true,
   }
-  if (!commitNotes([created, ...existing])) return null
-  clearNoteDraft()
-  return created
+  return commitNotes([created, ...existing], created) ? created : null
 }
 
 /** 删除指定个人随笔。 */
@@ -254,27 +259,48 @@ export function readNoteDraft(): NoteDraft | null {
   return parseNoteDraft(value('noteDraft'))
 }
 
-/** 缓存未发布草稿到本机，防止意外退出丢失编辑内容。 */
-export function saveNoteDraft(draft: Omit<NoteDraft, 'savedAt'>): void {
+/**
+ * 检查指定封面文件是否仍被任意已保存随笔或当前持久化草稿引用（E02 / E16）。
+ * 用于删除旧封面或临时封面前的最终安全守卫，杜绝写失败或跨稿切换时误删已提交附件。
+ */
+export function isCoverUriReferenced(uri: string | undefined): boolean {
+  if (!uri) return false
+  if (useNotesStore.getState().notes.some((n) => n.coverUri === uri)) {
+    return true
+  }
+  return readNoteDraft()?.coverUri === uri
+}
+
+/**
+ * 缓存未发布草稿到本机，防止意外退出丢失编辑内容（E02）。
+ * 返回值严格反映本机 SQLite 写入结果；写入失败时记 notesWrite 故障并返回 false，绝不静默吞错。
+ */
+export function saveNoteDraft(draft: Omit<NoteDraft, 'savedAt'>): boolean {
   if (!draft.title.trim() && !draft.body.trim() && !draft.coverUri) {
-    clearNoteDraft()
-    return
+    return clearNoteDraft()
   }
   try {
     persist(
       'noteDraft',
       JSON.stringify({ ...draft, savedAt: Date.now() }),
     )
+    return true
   } catch {
-    /* 草稿缓存失败不阻塞编辑 */
+    recordFault('notesWrite')
+    return false
   }
 }
 
-/** 清空本地随笔草稿缓存。 */
-export function clearNoteDraft(): void {
+/**
+ * 清空本地随笔草稿缓存（E02 / PV03）。
+ * 返回值严格反映本机清除是否成功，失败时记 notesWrite 并返回 false，调用方据此保留编辑态不丢稿。
+ */
+export function clearNoteDraft(): boolean {
   try {
     persist('noteDraft', 'null')
+    return true
   } catch {
-    /* ignore */
+    recordFault('notesWrite')
+    return false
   }
 }

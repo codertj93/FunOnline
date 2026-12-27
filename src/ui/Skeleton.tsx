@@ -8,15 +8,16 @@
  *    避免活数据到达时发生跳高、错位或整页闪白；
  * 3. 支持浅色 / 夜间 / 封面深墨三种表面语义，并与远程图片渐进加载（ImageShimmer）协同工作。
  */
+import { useMotionRestriction } from './motionPreference'
 import { useEffect, useState, type ReactNode } from 'react'
-import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
+import { useIsFocused } from 'expo-router'
+import { AppState, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import Animated, {
   Easing,
   FadeIn,
   cancelAnimation,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withRepeat,
   withTiming,
@@ -45,12 +46,24 @@ export function SkeletonBlock({
 }) {
   const { colors, isDark } = useTheme()
   const darkSurface = surface === 'dark' || isDark
-  const reduced = useReducedMotion()
+  const reduced = useMotionRestriction()
+  const focused = useIsFocused()
   const [boxWidth, setBoxWidth] = useState(0)
+  const [foreground, setForeground] = useState(
+    () => AppState.currentState === 'active',
+  )
   const sweep = useSharedValue(-1)
 
+  // 退后台或失焦时停止扫光循环，杜绝挂起期间的空闲 GPU 消耗（PV09）
   useEffect(() => {
-    if (reduced || boxWidth <= 0) {
+    const sub = AppState.addEventListener('change', (next) => {
+      setForeground(next === 'active')
+    })
+    return () => sub.remove()
+  }, [])
+
+  useEffect(() => {
+    if (reduced || !focused || !foreground || boxWidth <= 0) {
       cancelAnimation(sweep)
       sweep.set(-1)
       return
@@ -67,7 +80,7 @@ export function SkeletonBlock({
       ),
     )
     return () => cancelAnimation(sweep)
-  }, [reduced, boxWidth, sweep])
+  }, [reduced, focused, foreground, boxWidth, sweep])
 
   const shimmerWidth = Math.max(120, Math.round(boxWidth * 0.75))
 
@@ -116,7 +129,7 @@ export function SkeletonBlock({
         style,
       ]}
     >
-      {!reduced && boxWidth > 0 ? (
+      {!reduced && focused && foreground && boxWidth > 0 ? (
         <Animated.View
           pointerEvents="none"
           style={[
@@ -146,7 +159,7 @@ export function EditorialReveal({
   children: ReactNode
   style?: StyleProp<ViewStyle>
 }) {
-  const reduced = useReducedMotion()
+  const reduced = useMotionRestriction()
   return (
     <Animated.View
       entering={reduced ? undefined : FadeIn.duration(220)}

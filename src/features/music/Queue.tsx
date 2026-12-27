@@ -1,6 +1,21 @@
-/** M2 · 同一播放会话的半屏队列。手柄负责高度和关闭，滚动区只处理曲目列表。 */
-import { useEffect, useRef, useState, type ComponentRef } from 'react'
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+/**
+ * M2 · 同一播放会话的半屏队列抽屉（src/features/music/Queue.tsx）
+ *
+ * 架构与交互约束：
+ * 1. 支持素白（white）、暖纸（warm）、夜读（night）三套局部纸面主题，文字与心形对比度均满足 WCAG AA（≥ 4.5:1 · PV01）；
+ * 2. 面板采用固定高度 + UI 线程 translateY 位移（半屏 / 展开 / 收起），彻底消除拖拽与展开时的逐帧布局重排（PV09）；
+ * 3. 拖拽关闭、遮罩点击、关闭按钮与无障碍 Escape 共享统一关闭锁 closingRef / closingSV，杜绝重复退栈（PV09）；
+ * 4. 拖拽手势通过 useMemo 稳定缓存，列表改用虚拟化 FlatList + O(1) 曲目映射，避免长队列首屏全量挂载，保留所有曲目（E10）。
+ */
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from 'react'
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -12,6 +27,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 import Svg, { Path } from 'react-native-svg'
+import { tracks as builtinTracks } from '@/data/catalog'
 import {
   findTrack,
   trackCoverSource,
@@ -32,23 +48,35 @@ import { Close, Play, Wave } from '@/ui/icons'
 import { Sleeve } from '@/ui/Record'
 import { tapSelection } from '@/ui/haptics'
 import { w } from '@/ui/words'
+import { resolveQueuePaper } from '@/ui/navigationSurface'
 import { back, Like } from '../library/shared'
 import { musicCopy as copy } from './copy'
 
-const light = {
-  surface: '#fdfbf7',
-  text: '#1d1c19',
-  muted: '#605e59',
-  active: '#aa3914',
-  soft: '#f2e6da',
-}
-const night = {
-  surface: '#24262b',
-  text: '#fcf9f6',
-  muted: '#c3c2c2',
-  active: '#ffab7f',
-  soft: '#47372f',
-}
+/** 三套队列局部纸面配色（白纸 / 暖纸 / 夜读），全部前景对表面及当前行底色满足 ≥ 4.5:1（PV01）。 */
+const QUEUE_PALETTES = {
+  white: {
+    surface: '#FDFBF7',
+    text: '#1D1C19',
+    muted: '#5C5953',
+    active: '#A53714',
+    soft: '#F2E6DA',
+  },
+  warm: {
+    surface: '#F4E9D3',
+    text: '#342516',
+    muted: '#695A42',
+    active: '#933216',
+    soft: '#E7D8BC',
+  },
+  night: {
+    surface: '#24262B',
+    text: '#FCF9F6',
+    muted: '#C3C2C2',
+    active: '#FFAB7F',
+    soft: '#47372F',
+  },
+} as const
+
 const duration = 245
 
 /** 优先播放和立即播放使用不同图标，避免混淆即将播放与当前曲目。 */
@@ -68,19 +96,26 @@ function Prioritize({ color }: { color: string }) {
 }
 
 /** 当前曲目固定在队首。切歌不离开队列，回到调用页时由根会话更新所有控件。 */
-export function Queue() {
-  const { dark, seedId } = useLocalSearchParams<{
+export function Queue({
+  paperOverride,
+}: {
+  /** `/player` 深链无当前曲目回落时固定纸张，保持与 darkNavigationSurface 的深底判定一致。 */
+  paperOverride?: 'white' | 'warm' | 'night'
+} = {}) {
+  const { dark, paper, seedId } = useLocalSearchParams<{
     dark?: string
+    paper?: string
     seedId?: string
   }>()
-  useLocalTracks()
-  useRemoteTracks()
+  const localTracks = useLocalTracks()
+  const remoteTracks = useRemoteTracks()
   const { editionTrackIds } = useLiveEditions()
   const { isDark } = useTheme()
   const { height, width, frame, fontScale } = usePane(true)
   const insets = useSafeAreaInsets()
-  const nightMode = dark === '1' || (dark !== '0' && isDark)
-  const palette = nightMode ? night : light
+  const paperTheme = resolveQueuePaper(paperOverride ?? paper, dark, isDark)
+  const nightMode = paperTheme === 'night'
+  const palette = QUEUE_PALETTES[paperTheme]
   const active = useSession(current)
   const dismissed = useSession((st) => st.dismissed)
   const snapshot = useSession((st) => st.ids)
@@ -90,36 +125,70 @@ export function Queue() {
   const mode = useSession((st) => st.mode)
   const hasCurrent = Boolean(active && !dismissed)
   const ids = hasCurrent ? snapshot : editionTrackIds
-  const first = Math.max(
-    0,
-    ids.indexOf(hasCurrent ? (active?.id ?? '') : (seedId ?? '')),
-  )
-  const ordered = ids.slice(first).concat(ids.slice(0, first))
-  const full = Math.min(height - insets.top - 8, height * 0.86)
+
+  // 稳定 ID → 队列原下标映射，避免 100–1000 首长队列点击或渲染时 O(N²) 查找（E10）
+  const indexById = useMemo(() => {
+    const map = new Map<string, number>()
+    for (let i = 0; i < ids.length; i++) map.set(ids[i], i)
+    return map
+  }, [ids])
+
+  // 预建曲目元数据 O(1) 索引，避免 FlatList 渲染行逐项线性扫描（E10）
+  const trackMap = useMemo(() => {
+    const map = new Map<string, NonNullable<ReturnType<typeof findTrack>>>()
+    for (const t of builtinTracks) map.set(t.id, t)
+    for (const t of remoteTracks) map.set(t.id, t)
+    for (const t of localTracks) map.set(t.id, t)
+    return map
+  }, [localTracks, remoteTracks])
+
+  const ordered = useMemo(() => {
+    const targetId = hasCurrent ? (active?.id ?? '') : (seedId ?? '')
+    const first = Math.max(0, indexById.get(targetId) ?? 0)
+    return ids.slice(first).concat(ids.slice(0, first))
+  }, [ids, indexById, hasCurrent, active?.id, seedId])
+
+  // 极矮/分屏窗口下允许面板收缩到可用高度以内，避免最小 240dp 超出窗口。
+  const full = Math.max(0, Math.min(height - insets.top - 8, Math.max(240, height * 0.86)))
   const middle = Math.min(
     full,
     Math.max(height * 0.55, Math.min(385, height * 0.66)),
   )
-  const extent = useSharedValue(0)
-  const initial = useSharedValue(0)
+  const halfOffset = Math.max(0, full - middle)
+
+  const fullSV = useSharedValue(full)
+  const middleSV = useSharedValue(middle)
+  const translateY = useSharedValue(full)
+  const startY = useSharedValue(halfOffset)
+  const expandedSV = useSharedValue(false)
+  const closingSV = useSharedValue(false)
+  const closingRef = useRef(false)
   const [expanded, setExpanded] = useState(false)
+  const [isClosing, setIsClosing] = useState(false)
+  const [dragDismissed, setDragDismissed] = useState(false)
   const [undo, setUndo] = useState<{
     id: string
     title: string
     restore: () => boolean
     ids: string[]
   } | null>(null)
-  const list = useRef<ComponentRef<typeof ScrollView>>(null)
-  const style = useAnimatedStyle(() => ({ height: Math.max(1, extent.get()) }))
-  const shade = useAnimatedStyle(() => ({
-    opacity: Math.min(1, extent.get() / middle) * 0.42,
-  }))
+  const list = useRef<ComponentRef<typeof FlatList<string>>>(null)
+
   useEffect(() => {
-    extent.set(withTiming(expanded ? full : middle, { duration }))
-  }, [full, middle, expanded, extent])
+    fullSV.set(full)
+    middleSV.set(middle)
+  }, [full, middle, fullSV, middleSV])
+
   useEffect(() => {
-    list.current?.scrollTo({ y: 0, animated: false })
+    expandedSV.set(expanded)
+    if (closingSV.get()) return
+    translateY.set(withTiming(expanded ? 0 : halfOffset, { duration }))
+  }, [expanded, halfOffset, expandedSV, closingSV, translateY])
+
+  useEffect(() => {
+    list.current?.scrollToOffset({ offset: 0, animated: false })
   }, [active?.id, snapshot])
+
   // 撤销提示超时不应打断用户刚开始的队列滚动。
   useEffect(() => {
     if (!undo) return
@@ -127,38 +196,259 @@ export function Queue() {
     return () => clearTimeout(timer)
   }, [undo])
 
-  const drag = Gesture.Pan()
-    .minDistance(6)
-    .onStart(() => {
-      initial.set(extent.get())
-    })
-    .onUpdate((e) => {
-      extent.set(Math.min(full, Math.max(0, initial.get() - e.translationY)))
-    })
-    .onEnd((e) => {
-      const target =
-        extent.get() + Math.min(900, Math.max(-900, -e.velocityY)) * 0.1
-      if (target < middle * 0.73) {
-        extent.set(
-          withTiming(0, { duration: 175 }, (finished) => {
-            if (finished) scheduleOnRN(back)
-          }),
-        )
-        return
-      }
-      const large = target > (middle + full) / 2
-      extent.set(withTiming(large ? full : middle, { duration }))
-      scheduleOnRN(setExpanded, large)
-    })
-    .onFinalize((_e, ok) => {
-      if (!ok) extent.set(withTiming(expanded ? full : middle, { duration }))
-    })
+  /** 拖拽关闭动画落地后经统一关闭锁执行单次退栈，杜绝与点击遮罩/按钮并发重复退栈（PV09）。 */
+  useEffect(() => {
+    if (!dragDismissed || closingRef.current) return
+    closingRef.current = true
+    setIsClosing(true)
+    back()
+  }, [dragDismissed])
+
+  /** 统一关闭入口：拖拽关闭、遮罩点击、关闭按钮与 Escape 共享单关闭锁，杜绝快速双击重复退栈（PV09）。 */
+  const closeSheet = useCallback(() => {
+    if (closingRef.current || closingSV.get()) return
+    closingRef.current = true
+    closingSV.set(true)
+    setIsClosing(true)
+    translateY.set(
+      withTiming(fullSV.get(), { duration: 175 }, () => {
+        scheduleOnRN(back)
+      }),
+    )
+  }, [closingSV, fullSV, translateY])
+
+  const style = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.get() }],
+  }))
+  const shade = useAnimatedStyle(() => {
+    const visible = Math.max(0, fullSV.get() - translateY.get())
+    const mid = Math.max(1, middleSV.get())
+    return {
+      opacity: Math.min(1, visible / mid) * 0.42,
+    }
+  })
+
+  // 用 useMemo 稳定拖拽手势对象，所有几何边界均通过 SharedValue 读取（PV09）
+  const drag = useMemo(
+    () =>
+      Gesture.Pan()
+        .maxPointers(1)
+        .failOffsetX([-12, 12])
+        .activeOffsetY([-6, 6])
+        .onStart(() => {
+          'worklet'
+          if (closingSV.get()) return
+          startY.set(translateY.get())
+        })
+        .onUpdate((e) => {
+          'worklet'
+          if (closingSV.get()) return
+          const next = startY.get() + e.translationY
+          translateY.set(Math.max(0, Math.min(fullSV.get(), next)))
+        })
+        .onEnd((e, success) => {
+          'worklet'
+          if (!success || closingSV.get()) return
+          const f = fullSV.get()
+          const m = middleSV.get()
+          const visible =
+            f - translateY.get() + Math.min(900, Math.max(-900, -e.velocityY)) * 0.1
+          if (visible < m * 0.73) {
+            closingSV.set(true)
+            translateY.set(
+              withTiming(f, { duration: 175 }, () => {
+                scheduleOnRN(setDragDismissed, true)
+              }),
+            )
+            return
+          }
+          const large = visible > (m + f) / 2
+          translateY.set(withTiming(large ? 0 : Math.max(0, f - m), { duration }))
+          scheduleOnRN(setExpanded, large)
+        })
+        .onFinalize((_e, ok) => {
+          'worklet'
+          if (!ok && !closingSV.get()) {
+            const f = fullSV.get()
+            const m = middleSV.get()
+            translateY.set(
+              withTiming(expandedSV.get() ? 0 : Math.max(0, f - m), {
+                duration,
+              }),
+            )
+          }
+        }),
+    [closingSV, expandedSV, fullSV, middleSV, startY, translateY],
+  )
+
   const compact = width < 350 || fontScale > 1.3
+  const showUndo = Boolean(
+    !isClosing &&
+      undo &&
+      undo.id === active?.id &&
+      undo.ids === snapshot &&
+      mode === 0,
+  )
+  // 半屏态下固定高度面板底部有 halfOffset 位于屏幕下方，补充等量底部滚动留白保证末项可完整滚出（PV09）
+  const bottomClearance =
+    Math.max(insets.bottom, 18) + (expanded ? 0 : halfOffset) + (showUndo ? 60 : 0)
+
+  const renderTrack = useCallback(
+    ({ item: id, index: rank }: { item: string; index: number }) => {
+      const t = trackMap.get(id) ?? findTrack(id)
+      if (!t) return null
+      const live = hasCurrent && rank === 0
+      const byline = live
+        ? failed
+          ? w.playbackFailed
+          : loading
+            ? w.loadingTrack
+            : playing
+              ? w.now
+              : w.paused
+        : (t.artist ?? w.artist)
+      const clock =
+        Math.floor(t.seconds / 60) +
+        ':' +
+        String(t.seconds % 60).padStart(2, '0')
+      return (
+        <View>
+          {rank === 1 && hasCurrent ? (
+            <View
+              style={[
+                s.spread,
+                {
+                  marginHorizontal: 12,
+                  paddingTop: 14,
+                  paddingBottom: 6,
+                },
+              ]}
+            >
+              <Text style={[s.caption, { color: palette.muted }]}>
+                {mode === 0 ? copy.upcoming : w.modes[mode]}
+              </Text>
+              {mode === 0 && ordered.length > 2 && !compact ? (
+                <Text style={[s.note, { color: palette.muted }]}>
+                  {copy.hint}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+          <View
+            style={[
+              s.row,
+              {
+                gap: 0,
+                minHeight: 66,
+                paddingHorizontal: 6,
+                borderRadius: radii.control,
+                borderCurve: 'continuous',
+                backgroundColor: live ? palette.soft : 'transparent',
+              },
+            ]}
+          >
+            <Tap
+              disabled={live && loading}
+              label={
+                (live && playing ? w.pause : w.play) +
+                ' ' +
+                t.title +
+                ' ' +
+                byline
+              }
+              style={[
+                s.row,
+                {
+                  flex: 1,
+                  gap: 10,
+                  paddingVertical: 10,
+                  paddingHorizontal: 5,
+                },
+              ]}
+              onPress={() => {
+                if (live) toggle()
+                else play(ids, indexById.get(id) ?? 0)
+              }}
+            >
+              <View style={{ width: compact ? 36 : 46 }}>
+                <Sleeve src={trackCoverSource(t)} id={id} />
+                {live ? (
+                  <View style={styles.indicator}>
+                    {playing ? (
+                      <Wave size={21} color={c.white} />
+                    ) : (
+                      <Play size={18} active color={c.white} />
+                    )}
+                  </View>
+                ) : null}
+              </View>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text
+                  style={[
+                    s.label,
+                    {
+                      color: live ? palette.active : palette.text,
+                      fontSize: compact ? 14 : 16,
+                    },
+                  ]}
+                >
+                  {t.title}
+                </Text>
+                <Text
+                  style={[
+                    s.caption,
+                    { color: palette.muted, fontSize: 13 },
+                  ]}
+                >
+                  {byline} · {clock}
+                </Text>
+              </View>
+            </Tap>
+            {hasCurrent && rank > 1 && mode === 0 ? (
+              <Tap
+                label={copy.prioritize + ' ' + t.title}
+                style={styles.action}
+                onPress={() => {
+                  const restore = prioritize(id)
+                  if (!restore) return
+                  tapSelection()
+                  setUndo({
+                    id: ordered[0],
+                    title: t.title,
+                    restore,
+                    ids: useSession.getState().ids,
+                  })
+                }}
+              >
+                <Prioritize color={palette.muted} />
+              </Tap>
+            ) : null}
+            <Like kind="tracks" id={id} paperTheme={paperTheme} />
+          </View>
+        </View>
+      )
+    },
+    [
+      trackMap,
+      hasCurrent,
+      failed,
+      loading,
+      playing,
+      palette,
+      mode,
+      ordered,
+      compact,
+      ids,
+      indexById,
+      paperTheme,
+    ],
+  )
+
   return (
     <View
       style={styles.container}
       accessibilityViewIsModal
-      onAccessibilityEscape={back}
+      onAccessibilityEscape={closeSheet}
     >
       <StatusBar style={nightMode ? 'light' : 'dark'} />
       <Animated.View
@@ -168,13 +458,15 @@ export function Queue() {
       <Pressable
         style={StyleSheet.absoluteFill}
         accessible={false}
-        onPress={back}
+        onPress={closeSheet}
       />
       <Animated.View
         style={[
           styles.sheet,
           style,
           {
+            height: full,
+            maxHeight: full,
             width: Math.min(640, width),
             marginLeft: frame.marginLeft,
             backgroundColor: palette.surface,
@@ -205,7 +497,7 @@ export function Queue() {
                 label={copy.close}
                 size={18}
                 color={palette.text}
-                onPress={back}
+                onPress={closeSheet}
               />
             </View>
             <Pressable
@@ -227,183 +519,62 @@ export function Queue() {
             </Pressable>
           </View>
         </GestureDetector>
-        <ScrollView
+        <FlatList
           ref={list}
+          data={ordered}
+          keyExtractor={(id) => id}
+          renderItem={renderTrack}
+          initialNumToRender={16}
+          maxToRenderPerBatch={16}
+          windowSize={7}
           style={{ flex: 1 }}
+          scrollIndicatorInsets={{ bottom: bottomClearance }}
           contentContainerStyle={{
             paddingHorizontal: 10,
-            paddingBottom: Math.max(insets.bottom, 18),
+            paddingBottom: bottomClearance,
           }}
-        >
-          {ordered.map((id, rank) => {
-            const t = findTrack(id)
-            if (!t) return null
-            const live = hasCurrent && rank === 0
-            const byline = live
-              ? failed
-                ? w.playbackFailed
-                : loading
-                  ? w.loadingTrack
-                  : playing
-                    ? w.now
-                    : w.paused
-              : (t.artist ?? w.artist)
-            const clock =
-              Math.floor(t.seconds / 60) +
-              ':' +
-              String(t.seconds % 60).padStart(2, '0')
-            return (
-              <View key={id}>
-                {rank === 1 && hasCurrent ? (
-                  <View
-                    style={[
-                      s.spread,
-                      {
-                        marginHorizontal: 12,
-                        paddingTop: 14,
-                        paddingBottom: 6,
-                      },
-                    ]}
-                  >
-                    <Text style={[s.caption, { color: palette.muted }]}>
-                      {mode === 0 ? copy.upcoming : w.modes[mode]}
-                    </Text>
-                    {mode === 0 && ordered.length > 2 && !compact ? (
-                      <Text style={[s.note, { color: palette.muted }]}>
-                        {copy.hint}
-                      </Text>
-                    ) : null}
-                  </View>
-                ) : null}
-                <View
-                  style={[
-                    s.row,
-                    {
-                      gap: 0,
-                      minHeight: 66,
-                      paddingHorizontal: 6,
-                      borderRadius: radii.control,
-                      borderCurve: 'continuous',
-                      backgroundColor: live ? palette.soft : 'transparent',
-                    },
-                  ]}
-                >
-                  <Tap
-                    disabled={live && loading}
-                    label={
-                      (live && playing ? w.pause : w.play) +
-                      ' ' +
-                      t.title +
-                      ' ' +
-                      byline
-                    }
-                    style={[
-                      s.row,
-                      {
-                        flex: 1,
-                        gap: 10,
-                        paddingVertical: 10,
-                        paddingHorizontal: 5,
-                      },
-                    ]}
-                    onPress={() => {
-                      if (live) toggle()
-                      else play(ids, ids.indexOf(id))
-                    }}
-                  >
-                    <View style={{ width: compact ? 36 : 46 }}>
-                      <Sleeve src={trackCoverSource(t)} id={id} />
-                      {live ? (
-                        <View style={styles.indicator}>
-                          {playing ? (
-                            <Wave size={21} color={c.white} />
-                          ) : (
-                            <Play size={18} active color={c.white} />
-                          )}
-                        </View>
-                      ) : null}
-                    </View>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text
-                        style={[
-                          s.label,
-                          {
-                            color: live ? palette.active : palette.text,
-                            fontSize: compact ? 14 : 16,
-                          },
-                        ]}
-                      >
-                        {t.title}
-                      </Text>
-                      <Text
-                        style={[
-                          s.caption,
-                          { color: palette.muted, fontSize: 13 },
-                        ]}
-                      >
-                        {byline} · {clock}
-                      </Text>
-                    </View>
-                  </Tap>
-                  {hasCurrent && rank > 1 && mode === 0 ? (
-                    <Tap
-                      label={copy.prioritize + ' ' + t.title}
-                      style={styles.action}
-                      onPress={() => {
-                        const restore = prioritize(id)
-                        if (!restore) return
-                        tapSelection()
-                        setUndo({
-                          id: ordered[0],
-                          title: t.title,
-                          restore,
-                          ids: useSession.getState().ids,
-                        })
-                      }}
-                    >
-                      <Prioritize color={palette.muted} />
-                    </Tap>
-                  ) : null}
-                  <Like kind="tracks" id={id} dark={dark === '1'} />
-                </View>
-              </View>
-            )
-          })}
-        </ScrollView>
-        {undo &&
-        undo.id === active?.id &&
-        undo.ids === snapshot &&
-        mode === 0 ? (
-          <View
-            style={[
-              s.row,
-              {
-                paddingHorizontal: 20,
-                paddingBottom: Math.max(insets.bottom, 8),
-                backgroundColor: palette.soft,
-              },
-            ]}
-          >
-            <Text
-              accessibilityLiveRegion="polite"
-              numberOfLines={1}
-              style={[s.caption, { color: palette.text, flex: 1 }]}
-            >
-              {w.skip} · {undo.title}
-            </Text>
-            <Tap
-              style={styles.action}
-              label={w.undo}
-              onPress={() => {
-                undo.restore()
-                setUndo(null)
-              }}
-            >
-              <Text style={[s.label, { color: palette.active }]}>{w.undo}</Text>
-            </Tap>
-          </View>
-        ) : null}
+        />
       </Animated.View>
+      {showUndo && undo ? (
+        <View
+          style={[
+            s.row,
+            {
+              position: 'absolute',
+              bottom: 0,
+              width: Math.min(640, width),
+              marginLeft: frame.marginLeft,
+              paddingHorizontal: 20,
+              paddingBottom: Math.max(insets.bottom, 8),
+              paddingLeft: 20 + insets.left,
+              paddingRight: 20 + insets.right,
+              backgroundColor: palette.soft,
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderTopColor: nightMode
+                ? 'rgba(255,255,255,0.12)'
+                : 'rgba(52,37,22,0.12)',
+            },
+          ]}
+        >
+          <Text
+            accessibilityLiveRegion="polite"
+            numberOfLines={1}
+            style={[s.caption, { color: palette.text, flex: 1 }]}
+          >
+            {w.skip} · {undo.title}
+          </Text>
+          <Tap
+            style={styles.action}
+            label={w.undo}
+            onPress={() => {
+              undo.restore()
+              setUndo(null)
+            }}
+          >
+            <Text style={[s.label, { color: palette.active }]}>{w.undo}</Text>
+          </Tap>
+        </View>
+      ) : null}
     </View>
   )
 }
@@ -426,7 +597,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     width: 92,
-    height: 44,
+    height: 48,
     paddingTop: 10,
     alignSelf: 'center',
     alignItems: 'center',

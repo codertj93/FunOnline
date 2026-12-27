@@ -3,16 +3,24 @@
  *
  * 汇聚全局外观主题三态（跟随系统 / 浅色 / 夜间）、实时开放内容同步状态与「换一批」、
  * 本机「我的内容偏好」（壁纸题材 / 音乐氛围 / 阅读源开关）、阅读字号、Android 在线检查更新与数据管理入口。
+ *
+ * 一致性与诚实反馈约束（E03 / E05 / PV12）：
+ * - 主题与内容偏好写入 SQLite 失败时明确弹出错误提示，严禁展示假成功；
+ * - 同步时间跨日时展示 MM-DD HH:mm，缓存过期时叠加陈旧徽章，避免过期内容冒充当日新鲜；
+ * - 消除外观节标题与卡片内部标题重复。
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Platform, StyleSheet, Switch, Text, View } from 'react-native'
 import { router } from 'expo-router'
 import {
+  CACHE_TTL_MS,
+  FUTURE_CLOCK_SKEW_MS,
   refreshLiveContent,
   updateContentPrefs,
   useContentPrefs,
   useLiveStatus,
   type ArticleSourceKey,
+  type ContentPreferences,
   type MusicVibe,
   type WallpaperMood,
 } from '@/data/live'
@@ -51,7 +59,25 @@ import { usePane } from '@/ui/Window'
 import { w } from '@/ui/words'
 import { editionCopy as copy } from '../editionCopy'
 import { useReaderSettings } from '../news/preferences'
+import { libraryKinds } from './hooks'
 import { back } from './shared'
+
+/** 格式化开放内容同步时间：当日展示 HH:mm，跨日展示 MM-DD HH:mm（E05）。 */
+function formatSyncTimestamp(fetchedAt: number, now = Date.now()): string {
+  const date = new Date(fetchedAt)
+  if (Number.isNaN(date.getTime())) return ''
+  const current = new Date(now)
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  const sameDay =
+    date.getFullYear() === current.getFullYear() &&
+    date.getMonth() === current.getMonth() &&
+    date.getDate() === current.getDate()
+  if (sameDay) return `${hh}:${mm}`
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${month}-${day} ${hh}:${mm}`
+}
 
 const themeOptions: readonly { value: ThemeMode; label: string }[] = [
   { value: 'system', label: w.themeModes.system },
@@ -80,9 +106,35 @@ export function Settings() {
   const { usable: width } = usePane()
   const { size, setSize } = useReaderSettings()
   const [checking, setChecking] = useState(false)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const androidRelease = getCurrentAndroidRelease()
   const liveStatus = useLiveStatus()
   const contentPrefs = useContentPrefs()
+
+  // 定时更新当前时钟，避免在 render 阶段调用不纯函数 Date.now()
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+
+  /** 切换外观主题：严格检查持久化返回值，写失败时明确提示而非静默忽略（E03）。 */
+  function handleThemeChange(next: ThemeMode) {
+    if (!setThemeMode(next)) {
+      toast.show({ title: w.themeSaveFail, tone: 'error' })
+    }
+  }
+
+  /** 更新内容偏好：检查持久化结果，写失败时绝不展示假成功（E03）。 */
+  function applyContentPref(
+    patch: Partial<ContentPreferences>,
+    duration = 1600,
+  ) {
+    if (!updateContentPrefs(patch)) {
+      toast.show({ title: w.livePrefSaveFail, tone: 'error' })
+      return
+    }
+    toast.show({ title: w.livePrefUpdated, tone: 'success', duration })
+  }
 
   function toggleArticleSource(key: ArticleSourceKey) {
     const active = contentPrefs.articleSources.includes(key)
@@ -93,13 +145,13 @@ export function Settings() {
     const next = active
       ? contentPrefs.articleSources.filter((src) => src !== key)
       : [...contentPrefs.articleSources, key]
-    updateContentPrefs({ articleSources: next })
-    toast.show({ title: w.livePrefUpdated, tone: 'success', duration: 1800 })
+    applyContentPref({ articleSources: next }, 1800)
   }
 
   async function handleRefreshLive() {
     if (liveStatus.refreshing) return
     const ok = await refreshLiveContent(true, true)
+    setNowMs(Date.now())
     toast.show({
       title: ok ? w.liveRefreshed : w.liveRefreshFail,
       tone: ok ? 'success' : 'info',
@@ -119,9 +171,27 @@ export function Settings() {
       ...liveStatus.sources.tracks,
     ]),
   )
-  const syncClock = liveStatus.fetchedAt
-    ? new Date(liveStatus.fetchedAt).toTimeString().slice(0, 5)
-    : ''
+  // 按域保留各自最后成功时间，不能用图片刚收到的回执替旧文章或音乐背书。
+  const domainCounts = {
+    photos: liveStatus.livePhotosCount,
+    articles: liveStatus.liveArticlesCount,
+    tracks: liveStatus.liveTracksCount,
+  }
+  const syncRows = libraryKinds.flatMap((kind, index) => {
+    const count = domainCounts[kind]
+    if (!count) return []
+    const at = liveStatus.domainFetchedAt[kind]
+    const clock = at && at > 0 && at <= nowMs + FUTURE_CLOCK_SKEW_MS
+      ? formatSyncTimestamp(at, nowMs)
+      : ''
+    return [{
+      kind,
+      label: copy.groups[index + 1],
+      count,
+      clock,
+      stale: !clock || !at || nowMs - at >= CACHE_TTL_MS,
+    }]
+  })
 
   async function clear() {
     if (
@@ -215,14 +285,14 @@ export function Settings() {
               <SunMoon size={18} color={colors.green} />
             </View>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={s.label}>{w.themeSection}</Text>
+              <Text style={s.label}>{w.themeModeLabel}</Text>
               <Text style={s.caption}>{w.themeHint}</Text>
             </View>
           </View>
           <ChoicePills
             options={themeOptions}
             value={mode}
-            onChange={setThemeMode}
+            onChange={handleThemeChange}
             stretch
           />
         </Card>
@@ -231,26 +301,17 @@ export function Settings() {
       <View style={{ gap: 10 }}>
         <Text style={s.section}>{w.liveSection}</Text>
         <Card style={{ padding: 16, gap: 12 }}>
-          <View style={s.spread}>
+          <View style={[s.spread, { flexWrap: 'wrap' }]}>
             <Text style={s.label}>{liveStatusLabel}</Text>
-            {syncClock ? (
-              <Badge text={w.liveSyncedAt(syncClock)} />
-            ) : (
-              <Badge text={w.liveBadge} />
-            )}
+            {liveStatus.isStale ? <Badge text={w.liveStaleBadge} /> : null}
           </View>
-          <Text style={s.caption}>
-            {liveStatus.livePhotosCount +
-              liveStatus.liveArticlesCount +
-              liveStatus.liveTracksCount >
-            0
-              ? w.liveSummary(
-                  liveStatus.livePhotosCount,
-                  liveStatus.liveArticlesCount,
-                  liveStatus.liveTracksCount,
-                )
-              : w.liveFooter}
-          </Text>
+          {syncRows.map(({ kind, label, count, clock, stale }) => (
+            <View key={kind} style={[s.spread, { flexWrap: 'wrap', gap: 6 }]}>
+              <Text style={s.caption}>{label} · {count}</Text>
+              {clock ? <Text style={s.caption}>{w.liveSyncedAt(clock)}</Text> : null}
+              {stale && !liveStatus.isStale ? <Badge text={w.liveStaleBadge} /> : null}
+            </View>
+          ))}
           {allActiveSources.length > 0 ? (
             <Text style={s.caption}>
               {w.liveSourcesList(allActiveSources.join(' · '))}
@@ -277,14 +338,7 @@ export function Settings() {
             <ChoicePills
               options={moodOptions}
               value={contentPrefs.wallpaperMood}
-              onChange={(mood) => {
-                updateContentPrefs({ wallpaperMood: mood })
-                toast.show({
-                  title: w.livePrefUpdated,
-                  tone: 'success',
-                  duration: 1600,
-                })
-              }}
+              onChange={(mood) => applyContentPref({ wallpaperMood: mood })}
               stretch
             />
           </View>
@@ -293,14 +347,7 @@ export function Settings() {
             <ChoicePills
               options={vibeOptions}
               value={contentPrefs.musicVibe}
-              onChange={(vibe) => {
-                updateContentPrefs({ musicVibe: vibe })
-                toast.show({
-                  title: w.livePrefUpdated,
-                  tone: 'success',
-                  duration: 1600,
-                })
-              }}
+              onChange={(vibe) => applyContentPref({ musicVibe: vibe })}
             />
           </View>
           <View style={{ gap: 8 }}>
@@ -395,7 +442,7 @@ export function Settings() {
       </View>
 
       <Text style={[s.caption, { textAlign: 'center', paddingTop: 4 }]}>
-        {liveStatus.sourceState === 'live' ? w.liveFooter : w.sample}
+        {liveStatus.sourceState === 'fallback' ? w.sample : liveStatusLabel}
       </Text>
     </Page>
   )

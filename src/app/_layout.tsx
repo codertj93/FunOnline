@@ -8,18 +8,22 @@
  * 4. 配置全局页面栈（四栏 Tabs + 沉浸预览/播放器/播放队列模态）与顶层 OverlayHost。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Appearance, AppState, View } from 'react-native'
+import { Appearance, AppState, Platform, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import * as SplashScreen from 'expo-splash-screen'
-import { Stack, usePathname } from 'expo-router'
+import { Stack, useGlobalSearchParams, usePathname } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { refreshLiveContent } from '@/data/live'
 import { mountPlayer } from '@/platform/player'
 import { useTheme } from '@/ui'
 import { LaunchScreen } from '@/ui/LaunchScreen'
+import { resolveReaderTheme } from '@/features/news/model'
+import { useReaderSettings } from '@/features/news/preferences'
+import { darkNavigationSurface } from '@/ui/navigationSurface'
 import { WindowProvider } from '@/ui/Window'
 import { OverlayHost } from '@/ui/Overlay'
+import { PanelOverlayHost, usePanelOverlayOpen } from '@/ui/PanelOverlay'
 
 void SplashScreen.preventAutoHideAsync().catch(() => {})
 SplashScreen.setOptions({ duration: 280, fade: true })
@@ -32,6 +36,9 @@ export const unstable_settings = { anchor: '(tabs)' }
 export default function Root() {
   const path = usePathname()
   const { mode, isDark, colors } = useTheme()
+  const params = useGlobalSearchParams<{ paper?: string; dark?: string }>()
+  const paper = useReaderSettings(state => state.theme)
+  const panelOpen = usePanelOverlayOpen()
   const hidden = useRef(false)
   const [showLaunch, setShowLaunch] = useState(true)
 
@@ -64,60 +71,70 @@ export default function Root() {
 
   const hideLaunch = useCallback(() => setShowLaunch(false), [])
 
-  const forceLightStatus =
-    isDark ||
-    (!showLaunch &&
-      (path === '/' || path.startsWith('/photo/') || path === '/player'))
-  const statusStyle = forceLightStatus ? 'light' : 'dark'
+  const darkSurface = showLaunch
+    ? isDark
+    : darkNavigationSurface(path, isDark, resolveReaderTheme(paper, isDark), params)
+
+  // 状态栏与导航栏共用同一页面明暗判定，避免深色应用打开浅色纸页时白底白图标。
+  const statusStyle = darkSurface ? 'light' : 'dark'
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <View style={{ flex: 1, backgroundColor: colors.paper }}>
         <QueryClientProvider client={client}>
-          <WindowProvider>
+          <WindowProvider darkSurface={darkSurface}>
             <StatusBar style={statusStyle} />
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                // iOS 按视图控制器决定状态栏样式，全屏模态不能只依赖根节点的声明。
-                statusBarStyle: isDark ? 'light' : 'dark',
-                contentStyle: { backgroundColor: colors.paper },
-              }}
+            <View
+              style={{ flex: 1 }}
+              // 禁止 Android Fabric 将仅负责无障碍隐藏的容器扁平化，否则浮层打开时无法更新底层导航树焦点。
+              collapsable={false}
+              importantForAccessibility={
+                Platform.OS === 'android' && panelOpen ? 'no-hide-descendants' : 'auto'
+              }
             >
-              <Stack.Screen
-                name="(tabs)"
-                options={{
-                  statusBarStyle:
-                    isDark || path === '/' ? 'light' : 'dark',
+              <Stack
+                screenOptions={{
+                  headerShown: false,
+                  // iOS 按视图控制器决定状态栏样式，全屏模态不能只依赖根节点的声明。
+                  statusBarStyle: darkSurface ? 'light' : 'dark',
+                  contentStyle: { backgroundColor: colors.paper },
                 }}
-              />
-              <Stack.Screen
-                name="photo/[id]"
-                options={{
-                  presentation: 'transparentModal',
-                  statusBarStyle: 'light',
-                  animation: 'none',
-                  gestureEnabled: false,
-                  contentStyle: { backgroundColor: 'transparent' },
-                }}
-              />
-              <Stack.Screen
-                name="player"
-                options={{
-                  presentation: 'fullScreenModal',
-                  statusBarStyle: 'light',
-                }}
-              />
-              <Stack.Screen
-                name="queue"
-                options={{
-                  presentation: 'transparentModal',
-                  animation: 'fade',
-                  gestureEnabled: false,
-                  contentStyle: { backgroundColor: 'transparent' },
-                }}
-              />
-            </Stack>
+              >
+                <Stack.Screen
+                  name="(tabs)"
+                  options={{
+                    statusBarStyle: darkSurface ? 'light' : 'dark',
+                  }}
+                />
+                <Stack.Screen
+                  name="photo/[id]"
+                  options={{
+                    presentation: 'transparentModal',
+                    statusBarStyle: 'light',
+                    animation: 'none',
+                    gestureEnabled: false,
+                    contentStyle: { backgroundColor: 'transparent' },
+                  }}
+                />
+                <Stack.Screen
+                  name="player"
+                  options={{
+                    presentation: 'fullScreenModal',
+                    statusBarStyle: 'light',
+                  }}
+                />
+                <Stack.Screen
+                  name="queue"
+                  options={{
+                    presentation: 'transparentModal',
+                    animation: 'fade',
+                    gestureEnabled: false,
+                    contentStyle: { backgroundColor: 'transparent' },
+                  }}
+                />
+              </Stack>
+            </View>
+            <PanelOverlayHost />
             <OverlayHost />
             {showLaunch ? (
               <LaunchScreen onReady={hideSplash} onFinished={hideLaunch} />

@@ -93,6 +93,26 @@ export function supportsLiquidGlass(): boolean {
   }
 }
 
+/**
+ * 保证 Android API 31+ 无模糊着色层具备高遮蔽度（PV05）：
+ * 当调用方传入较低 alpha 的 rgba(...) 时，自动将透明度钳制至 minAlpha 以上，防止底字透叠。
+ */
+export function clampAndroidTintAlpha(
+  tintColor: string | undefined,
+  minAlpha: number,
+  fallback: string,
+): string {
+  if (!tintColor) return fallback
+  const match = tintColor.match(
+    /^rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*([0-9.]+)\s*\)$/i,
+  )
+  if (!match) return tintColor
+  const alpha = Number(match[4])
+  if (!Number.isFinite(alpha)) return fallback
+  const clamped = Math.max(minAlpha, Math.min(1, alpha))
+  return `rgba(${match[1]}, ${match[2]}, ${match[3]}, ${clamped})`
+}
+
 /** 导航高度由实际布局回传，键盘及模态不沿用旧高度。 */
 export function useFloatingClearance(includeSafeArea = true): number {
   return clearance(useSafeAreaInsets().bottom, useDockHeight(), includeSafeArea)
@@ -165,12 +185,16 @@ export function LiquidSurface({
     )
   }
 
-  // Android 12+ (API 31+) 高对比半透明玻璃浮层：Expo SDK 58 的 BlurView 在未绑定全局 blurTarget 时会自动回落 none，
-  // 因此直接使用半透明纸白/墨岩着色层配合高光描边，兼顾通透质感、零控制台告警与 Fabric 圆角稳定裁剪。
+  // Android 12+ (API 31+) 高遮蔽半透明玻璃浮层（PV05）：Expo SDK 58 的 BlurView 在未绑定全局 blurTarget 时不模糊，
+  // 因此必须维持 ≥0.94 高遮蔽度（自动兜底提升调用方传入的偏透 rgba alpha），彻底杜绝滚动底字透叠，
+  // 并显式保留 overflow:'hidden' 防止 Fabric 圆角缓存丢失。
   if (Platform.OS === 'android' && Number(Platform.Version) >= 31) {
-    const androidTint =
-      tintColor ??
-      (night ? 'rgba(22, 28, 38, 0.90)' : 'rgba(252, 250, 245, 0.92)')
+    const minAlpha = night ? 0.94 : 0.96
+    const androidTint = clampAndroidTintAlpha(
+      tintColor,
+      minAlpha,
+      night ? 'rgba(22, 28, 38, 0.95)' : 'rgba(252, 250, 245, 0.96)',
+    )
     return (
       <View
         style={[
@@ -180,7 +204,7 @@ export function LiquidSurface({
             borderWidth: StyleSheet.hairlineWidth,
             borderColor: night
               ? 'rgba(255, 255, 255, 0.18)'
-              : 'rgba(32, 31, 27, 0.10)',
+              : 'rgba(32, 31, 27, 0.12)',
           },
           style,
         ]}

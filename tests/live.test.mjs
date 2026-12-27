@@ -1,13 +1,85 @@
 /**
- * 零密钥活数据解析、标准化、策展编排、外链白名单与离线降级单元测试
+ * 零密钥活数据解析、标准化、策展编排、缓存新鲜度（E05）、分域增量发布（E06）、
+ * 偏好/快照故障归账（E03/E22）、题材去误判（PV07）、逐源权利矩阵（E18）与 ID 防碰撞（E19）单元测试
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 
+const livePrefStore = new Map()
+const failWriteKeys = new Set()
+let registeredRemoteTracks = []
+let trackedSelectors
+
+const liveMocks = {
+  react: {
+    useMemo: (fn) => fn(),
+  },
+  zustand: {
+    create: (init) => {
+      let state = init()
+      const useStore = (selector) => {
+        if (selector) trackedSelectors?.push(selector)
+        return selector ? selector(state) : state
+      }
+      useStore.getState = () => state
+      useStore.setState = (next) => {
+        state = { ...state, ...(typeof next === 'function' ? next(state) : next) }
+      }
+      return useStore
+    },
+  },
+  './catalog': {
+    art: [1, 2, 3, 4, 5],
+    photos: [
+      { id: 'tram', title: '雨夜电车', tags: ['城市'], date: '2026-12-01', pic: 0, save: true },
+    ],
+    articles: [
+      { id: 'tram', title: '旧文', channel: '设计', date: '2026-12-01', pic: 0, url: null, body: '正文' },
+    ],
+    tracks: [
+      { id: 'city-in-the-rearview', title: '样板曲', artist: '画报', pic: 0, seconds: 120, file: 1 },
+    ],
+  },
+  './editions': {
+    editions: [
+      { photo: 'tram', article: 'tram', track: 'city-in-the-rearview' },
+    ],
+    editionTracks: ['city-in-the-rearview'],
+  },
+  './library': {
+    value: (key) => livePrefStore.get(key),
+    persist: (key, val) => {
+      if (failWriteKeys.has(key)) throw Error(`WRITE_FAILED:${key}`)
+      livePrefStore.set(key, val)
+    },
+  },
+  './localTracks': {
+    findTrack: id => registeredRemoteTracks.find(track => track.id === id),
+    isRemoteTrack: track => track.isRemote === true,
+    setRemoteTracks: (tracks) => {
+      registeredRemoteTracks = tracks
+    },
+  },
+  './visits': {
+    useRecents: (selector) => selector({ visits: [], songs: [] }),
+  },
+}
+
+liveMocks['./visits'].useRecents.getState = () => ({ visits: [], songs: [] })
+globalThis.__liveTestMocks = liveMocks
+
+const runtime = { extra: { variant: 'development' } }
+globalThis.__sourceRuntime = runtime
 registerHooks({
   resolve(name, context, next) {
-    if (name === './rss' && context.parentURL?.endsWith('/liveSources.ts')) {
+    if (name === 'expo-constants') return {
+      shortCircuit: true, url: 'data:text/javascript,export default {expoConfig: globalThis.__sourceRuntime}'
+    }
+    if (name === './sourceRights' || name === '@/data/sourceRights') return {
+      shortCircuit: true, url: new URL('../src/data/sourceRights.ts', import.meta.url).href,
+    }
+    if (name === './rss' && (context.parentURL?.endsWith('/liveSources.ts') || context.parentURL?.includes('/live.ts'))) {
       return {
         shortCircuit: true,
         url: new URL('../src/data/rss.ts', import.meta.url).href,
@@ -17,6 +89,50 @@ registerHooks({
       return {
         shortCircuit: true,
         url: new URL('../src/data/http.ts', import.meta.url).href,
+      }
+    }
+    if (name === './liveSources' && context.parentURL?.includes('/live.ts')) {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/data/liveSources.ts', import.meta.url).href,
+      }
+    }
+    if (name === './storage' && context.parentURL?.includes('/live.ts')) {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/data/storage.ts', import.meta.url).href,
+      }
+    }
+    if (name === './rules') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/data/rules.ts', import.meta.url).href,
+      }
+    }
+    if (name === './scenarios' && context.parentURL?.includes('/live.ts')) {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/data/scenarios.ts', import.meta.url).href,
+      }
+    }
+    if (name === '@/platform/diagnostics') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/platform/diagnostics.ts', import.meta.url).href,
+      }
+    }
+    if (
+      (name === './library' && (context.parentURL?.includes('/live.ts') || context.parentURL?.includes('/storage.ts'))) ||
+      (Object.hasOwn(liveMocks, name) &&
+        (context.parentURL?.includes('/live.ts') || context.parentURL?.includes('/storage.ts')))
+    ) {
+      const mod = liveMocks[name]
+      const code = Object.keys(mod)
+        .map((k) => `export const ${k} = globalThis.__liveTestMocks[${JSON.stringify(name)}][${JSON.stringify(k)}];`)
+        .join('\n')
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent(code),
       }
     }
     return next(name, context)
@@ -31,10 +147,13 @@ const {
   parseFeedXml,
 } = await import('../src/data/rss.ts')
 const {
+  SOURCE_RIGHTS,
   buildAudiusStreamUrl,
   buildCuratedEditions,
   editionSlot,
+  fetchAllLiveSources,
   inferPhotoTags,
+  isSourceSaveAllowed,
   normalizeAudiusTracks,
   normalizeBingPhotos,
   normalizeHitokotoEssay,
@@ -42,11 +161,15 @@ const {
   normalizeRssArticles,
   parseContentPrefs,
   rankPhotosByMood,
+  resetDisabledSources,
+  setSourceDisabled,
   shouldShowSkeleton,
   stableSlug,
+  todayDateKey,
 } = await import('../src/data/liveSources.ts')
-const { allowedURL } = await import('../src/data/rules.ts')
+const { allowedURL, filtered } = await import('../src/data/rules.ts')
 const { readingList } = await import('../src/features/news/model.ts')
+const { faultCount, resetFaults } = await import('../src/platform/diagnostics.ts')
 
 const SAFE_SQLITE_ID = /^[a-zA-Z0-9_-]{1,96}$/
 
@@ -176,7 +299,6 @@ test('LIVE-04 · 爱范儿/少数派 RSS 与一言短笺标准化均带版权署
   assert.match(essay.body, /苏轼/)
   assert.equal(essay.body.split('花有重开日').length - 1, 1)
 
-  // readingList 将活数据置于内置样本前，同时按 kindHint 正确归入「摄影」「随笔」分段
   const merged = readingList(
     [
       ...articles,
@@ -244,7 +366,6 @@ test('LIVE-06 · 每日画报编排在全量在线、部分缺域与全离线三
     { photo: 'fern', article: 'leaf', track: 'morning-light', coverTitle: '一片叶子' },
     { photo: 'record', article: 'groove', track: 'bouncing', coverTitle: '唱片侧面' },
   ]
-  // 全离线回落本地 4 期样板
   const offline = buildCuratedEditions({
     livePhotos: [],
     liveArticles: [],
@@ -256,7 +377,6 @@ test('LIVE-06 · 每日画报编排在全量在线、部分缺域与全离线三
   assert.equal(offline[0].photo, 'tram')
   assert.equal(offline[0].isLive, false)
 
-  // 部分在线（仅壁纸成功，文章与音乐暂缺时自动以本地样板补位）
   const partial = buildCuratedEditions({
     livePhotos: [
       {
@@ -304,7 +424,6 @@ test('LIVE-07 · 外链白名单精确放行开放来源 HTTPS 域名，严格�
 })
 
 test('LIVE-08 · 骨架屏状态机：首次冷启联网与加载演练展示骨架，有缓存/离线/刷新绝不闪白', () => {
-  // 首次冷启无缓存正在拉取 -> 显示骨架
   assert.equal(
     shouldShowSkeleton({
       scenarioMode: 'normal',
@@ -314,7 +433,6 @@ test('LIVE-08 · 骨架屏状态机：首次冷启联网与加载演练展示骨
     }),
     true,
   )
-  // 已有本地缓存时后台静默刷新 -> 不清空画面、不闪骨架
   assert.equal(
     shouldShowSkeleton({
       scenarioMode: 'normal',
@@ -324,7 +442,6 @@ test('LIVE-08 · 骨架屏状态机：首次冷启联网与加载演练展示骨
     }),
     false,
   )
-  // 在线态手动下拉刷新 -> 保留当前内容、走刷新指示器
   assert.equal(
     shouldShowSkeleton({
       scenarioMode: 'normal',
@@ -334,7 +451,6 @@ test('LIVE-08 · 骨架屏状态机：首次冷启联网与加载演练展示骨
     }),
     false,
   )
-  // 联网失败或离线回落（refreshing=false）-> 立即结束骨架，展示本地样板
   assert.equal(
     shouldShowSkeleton({
       scenarioMode: 'normal',
@@ -344,7 +460,6 @@ test('LIVE-08 · 骨架屏状态机：首次冷启联网与加载演练展示骨
     }),
     false,
   )
-  // 离线演练态绝不卡在骨架屏
   assert.equal(
     shouldShowSkeleton({
       scenarioMode: 'offline',
@@ -354,7 +469,6 @@ test('LIVE-08 · 骨架屏状态机：首次冷启联网与加载演练展示骨
     }),
     false,
   )
-  // 加载中演练态始终展示专属骨架屏
   assert.equal(
     shouldShowSkeleton({
       scenarioMode: 'loading',
@@ -372,7 +486,6 @@ test('LIVE-09 · 本机内容偏好解析兜底、至少保留 1 个阅读源与
   assert.equal(defaults.musicVibe, 'lofi')
   assert.equal(defaults.articleSources.length, 4)
 
-  // 非法值或清空阅读源数组时自动安全回落
   const recovered = parseContentPrefs(
     JSON.stringify({
       wallpaperMood: 'invalid',
@@ -401,11 +514,11 @@ test('LIVE-09 · 本机内容偏好解析兜底、至少保留 1 个阅读源与
 })
 
 test('LIVE-10 · 每日四时段刊期划分与画报封面按时段及换一批偏移轮换', () => {
-  assert.equal(editionSlot(new Date(2026, 11, 26, 8, 30).getTime()), 0) // 晨刊
-  assert.equal(editionSlot(new Date(2026, 11, 26, 14, 0).getTime()), 1) // 午刊
-  assert.equal(editionSlot(new Date(2026, 11, 26, 19, 45).getTime()), 2) // 晚刊
-  assert.equal(editionSlot(new Date(2026, 11, 26, 23, 10).getTime()), 3) // 夜刊
-  assert.equal(editionSlot(new Date(2026, 11, 26, 3, 0).getTime()), 3) // 凌晨夜刊
+  assert.equal(editionSlot(new Date(2026, 11, 26, 8, 30).getTime()), 0)
+  assert.equal(editionSlot(new Date(2026, 11, 26, 14, 0).getTime()), 1)
+  assert.equal(editionSlot(new Date(2026, 11, 26, 19, 45).getTime()), 2)
+  assert.equal(editionSlot(new Date(2026, 11, 26, 23, 10).getTime()), 3)
+  assert.equal(editionSlot(new Date(2026, 11, 26, 3, 0).getTime()), 3)
 
   const photos = Array.from({ length: 10 }, (_, i) => ({
     id: `p${i}`,
@@ -490,4 +603,555 @@ test('N1 · 根据清洗后的文字选择内容，长文保留段落和尾句',
   assert.equal(item.body, body)
   assert.equal(item.imageUrl, 'https://example.com/p.jpg')
   assert.equal(htmlToPlainText('第一句话。第二句话开始。', 10), '第一句话。…')
+})
+
+test('PV07 · 低置信度关键词与 Picsum 摄影不虚构城市/静物/自然标签，仅出现在全部中', () => {
+  // 裸「夜」与裸「光」不再误判为城市/静物；未知标题返回空标签 []
+  assert.deepEqual(inferPhotoTags('极光之夜'), [])
+  assert.deepEqual(inferPhotoTags('光与夜'), [])
+  assert.deepEqual(inferPhotoTags('未知静谧瞬间'), [])
+  // 海边灯塔不应因「塔」落入城市分类
+  const coastTags = inferPhotoTags('海边灯塔与浪花')
+  assert.ok(coastTags.includes('海岸'))
+  assert.ok(!coastTags.includes('城市'))
+
+  const picsum = normalizePicsumPhotos(
+    [
+      { id: '1', author: 'Alejandro Escamilla', url: 'https://unsplash.com/photos/1' },
+      { id: '2', author: 'Paul Jarvis', url: 'https://unsplash.com/photos/2' },
+    ],
+    '2026-12-27',
+  )
+  assert.equal(picsum.length, 2)
+  for (const photo of picsum) {
+    assert.deepEqual(photo.tags, [])
+    assert.match(photo.title, /^摄影精选 · /)
+    assert.doesNotMatch(photo.title, /城市切片|静物素描/)
+  }
+  // 仅在「全部」(category='') 出现，不污染「城市」「静物」「自然」
+  assert.equal(filtered(picsum, '', '', false).length, 2)
+  assert.equal(filtered(picsum, '城市', '', false).length, 0)
+  assert.equal(filtered(picsum, '静物', '', false).length, 0)
+  assert.equal(filtered(picsum, '自然', '', false).length, 0)
+})
+
+test('E18 · 逐源权利矩阵完备，撤回禁用后壁纸 save 置为 false 且跳过网络拉取', async () => {
+  const keys = ['bing', 'picsum', 'toodaylab', 'ifanr', 'sspai', 'hitokoto', 'audius']
+  for (const key of keys) {
+    const entry = SOURCE_RIGHTS[key]
+    assert.ok(entry, `missing SOURCE_RIGHTS.${key}`)
+    assert.equal(typeof entry.preview, 'boolean')
+    assert.equal(typeof entry.save, 'boolean')
+    assert.equal(typeof entry.stream, 'boolean')
+    assert.equal(entry.background, false)
+    assert.equal(entry.withdrawable, true)
+    assert.equal(entry.verified, false)
+  }
+
+  try {
+    assert.equal(isSourceSaveAllowed('bing'), true)
+    setSourceDisabled('bing', true)
+    assert.equal(isSourceSaveAllowed('bing'), false)
+
+    const photos = normalizeBingPhotos(
+      {
+        images: [
+          {
+            startdate: '20261227',
+            url: '/th?id=OHR.Test_1920x1080.jpg',
+            title: '峰区雪景',
+            copyright: '峰区 (© Author)',
+          },
+        ],
+      },
+      '2026-12-27',
+    )
+    assert.equal(photos.length, 1)
+    assert.equal(photos[0].save, false)
+
+    // 被撤回源在 fetchAllLiveSources 中直接跳过网络请求
+    const requestedUrls = []
+    await fetchAllLiveSources(Date.now(), {
+      fetchImpl: async (url) => {
+        requestedUrls.push(String(url))
+        return new Response('{}', { status: 404 })
+      },
+    })
+    assert.ok(!requestedUrls.some((u) => u.includes('bing.com')))
+    assert.ok(requestedUrls.some((u) => u.includes('picsum.photos')))
+  } finally {
+    resetDisabledSources()
+    assert.equal(isSourceSaveAllowed('bing'), true)
+  }
+})
+
+test('E19 · normalizeAudiusTracks 对异常字符原始 ID 附加稳定哈希防碰撞，正常 ID 保持历史兼容', () => {
+  const tracks = normalizeAudiusTracks(
+    {
+      data: [
+        {
+          id: 'normal_ID-1',
+          title: 'Normal Track',
+          duration: 180,
+          is_streamable: true,
+        },
+        {
+          id: 'trk/1',
+          title: 'Slash Track',
+          duration: 180,
+          is_streamable: true,
+        },
+        {
+          id: 'trk?1',
+          title: 'Question Track',
+          duration: 180,
+          is_streamable: true,
+        },
+        {
+          id: '!!!',
+          title: 'Symbols Only',
+          duration: 180,
+          is_streamable: true,
+        },
+      ],
+    },
+    10,
+  )
+  assert.equal(tracks.length, 4)
+  assert.equal(tracks[0].id, 'live_audius_normal_ID-1')
+  assert.notEqual(tracks[1].id, tracks[2].id)
+  assert.equal(tracks[1].id, `live_audius_trk1_${stableSlug('trk/1')}`)
+  assert.equal(tracks[2].id, `live_audius_trk1_${stableSlug('trk?1')}`)
+  assert.equal(tracks[3].id, `live_audius_${stableSlug('!!!')}`)
+  for (const t of tracks) {
+    assert.match(t.id, SAFE_SQLITE_ID)
+  }
+})
+
+test('E05 · 冷启命中同日同时段同偏好 30 分钟内缓存零请求；超期/跨日/跨段/未来时间/偏好变更触发刷新；强刷始终请求', async () => {
+  livePrefStore.clear()
+  failWriteKeys.clear()
+  const baseNow = new Date(2026, 11, 27, 14, 15, 0).getTime() // 午刊 slot 1
+  const dateKey = todayDateKey(baseNow)
+  const slot = editionSlot(baseNow)
+  const prefs = parseContentPrefs(undefined)
+  const cachedPhoto = {
+    id: 'live_bing_20261227_abc',
+    title: '午后山谷',
+    tags: ['自然'],
+    date: dateKey,
+    pic: 0,
+    save: true,
+    imageUrl: 'https://www.bing.com/a.jpg',
+    isLive: true,
+  }
+  const cachePrefsKey = `${prefs.wallpaperMood}|${prefs.musicVibe}|${[...prefs.articleSources].sort().join(',')}`
+  livePrefStore.set(
+    'liveCache',
+    JSON.stringify({
+      version: 1,
+      fetchedAt: baseNow - 60_000, // 1 分钟前
+      dateKey,
+      slotIndex: slot,
+      prefsKey: cachePrefsKey,
+      domainFetchedAt: { photos: baseNow - 60_000, articles: null, tracks: null },
+      photos: [cachedPhoto],
+      articles: [],
+      tracks: [],
+      sources: { photos: ['Bing 每日一图'], articles: [], tracks: [] },
+    }),
+  )
+
+  const liveMod = await import(`../src/data/live.ts?e05_${Date.now()}`)
+  assert.equal(liveMod.useLiveStore.getState().sourceState, 'cached')
+  assert.equal(liveMod.isCacheFresh(liveMod.useLiveStore.getState(), baseNow), true)
+
+  // 1. 新鲜缓存：冷启 refreshLiveContent(false) 零网络请求
+  let netCalls = 0
+  const freshOk = await liveMod.refreshLiveContent(false, false, {
+    now: baseNow,
+    fetchImpl: async () => {
+      netCalls++
+      return new Response('{}', { status: 200 })
+    },
+  })
+  assert.equal(freshOk, true)
+  assert.equal(netCalls, 0)
+
+  // 2. 陈旧条件逐一验证：超 30 分钟 / 跨日 / 跨段 / 未来时间 / 偏好变更
+  const baseState = liveMod.useLiveStore.getState()
+  assert.equal(liveMod.isCacheFresh(baseState, baseNow + 31 * 60 * 1000), false) // > 30min
+  assert.equal(liveMod.isCacheFresh(baseState, baseNow + 24 * 60 * 60 * 1000), false) // 跨日
+  assert.equal(liveMod.isCacheFresh(baseState, new Date(2026, 11, 27, 18, 0, 0).getTime()), false) // 跨段(晚刊)
+  assert.equal(
+    liveMod.isCacheFresh({ ...baseState, fetchedAt: baseNow + 120_000 }, baseNow),
+    false,
+  ) // 未来时间
+  assert.equal(
+    liveMod.isCacheFresh({ ...baseState, prefs: { ...prefs, musicVibe: 'jazz' } }, baseNow),
+    false,
+  ) // 偏好变更
+
+  // 3. 超过 30 分钟触发真实刷新
+  let staleFetchCalls = 0
+  const staleOk = await liveMod.refreshLiveContent(false, false, {
+    now: baseNow + 31 * 60 * 1000,
+    fetchAllImpl: async (ts, opts) => {
+      staleFetchCalls++
+      const t = ts ?? baseNow + 31 * 60 * 1000
+      opts?.onDomainReady?.({
+        domain: 'photos',
+        fetchedAt: t,
+        dateKey,
+        items: [{ ...cachedPhoto, id: 'live_bing_20261227_new', title: '新山谷' }],
+        sources: ['Bing 每日一图'],
+        ok: true,
+      })
+      return {
+        fetchedAt: t,
+        dateKey,
+        domainFetchedAt: { photos: t, articles: null, tracks: null },
+        photos: [{ ...cachedPhoto, id: 'live_bing_20261227_new', title: '新山谷' }],
+        articles: [],
+        tracks: [],
+        sources: { photos: ['Bing 每日一图'], articles: [], tracks: [] },
+      }
+    },
+  })
+  assert.equal(staleOk, true)
+  assert.equal(staleFetchCalls, 1)
+
+  // 4. 手动强制刷新即使仍在新鲜窗口内也发起真实请求
+  let forceCalls = 0
+  await liveMod.refreshLiveContent(true, false, {
+    now: baseNow + 31 * 60 * 1000 + 5000,
+    fetchAllImpl: async (ts) => {
+      forceCalls++
+      const t = ts ?? Date.now()
+      return {
+        fetchedAt: t,
+        dateKey,
+        domainFetchedAt: { photos: t, articles: null, tracks: null },
+        photos: [cachedPhoto],
+        articles: [],
+        tracks: [],
+        sources: { photos: ['Bing 每日一图'], articles: [], tracks: [] },
+      }
+    },
+  })
+  assert.equal(forceCalls, 1)
+})
+
+test('E06 · 图片先返回时立即增量发布不等待挂起音乐；失败域时间戳保持旧值；旧 generation 零提交', async () => {
+  livePrefStore.clear()
+  failWriteKeys.clear()
+  const oldTime = new Date(2026, 11, 27, 10, 0, 0).getTime()
+  const newTime = new Date(2026, 11, 27, 14, 0, 0).getTime()
+  const dateKey = todayDateKey(newTime)
+  const oldArticle = {
+    id: 'live_sspai_old',
+    title: '旧文章',
+    channel: '科技',
+    date: dateKey,
+    pic: 0,
+    url: 'https://sspai.com/post/1',
+    body: '旧正文',
+    isLive: true,
+  }
+  const oldTrack = {
+    id: 'live_audius_old1',
+    audiusId: 'old1',
+    title: '旧曲目',
+    artist: 'Artist',
+    pic: 0,
+    seconds: 180,
+    sourceName: 'Audius 开放音乐',
+    license: 'Audius',
+  }
+  livePrefStore.set(
+    'liveCache',
+    JSON.stringify({
+      version: 1,
+      fetchedAt: oldTime,
+      dateKey,
+      slotIndex: 0,
+      prefsKey: 'all|lofi|hitokoto,ifanr,sspai,toodaylab',
+      domainFetchedAt: { photos: oldTime, articles: oldTime, tracks: oldTime },
+      photos: [],
+      articles: [oldArticle],
+      tracks: [oldTrack],
+      sources: { photos: [], articles: ['少数派'], tracks: ['Audius 开放音乐'] },
+    }),
+  )
+
+  const liveMod = await import(`../src/data/live.ts?e06_${Date.now()}`)
+  let releaseTracks
+  const tracksGate = new Promise((resolve) => {
+    releaseTracks = resolve
+  })
+  const freshPhoto = {
+    id: 'live_bing_fast',
+    title: '极速壁纸',
+    tags: ['自然'],
+    date: dateKey,
+    pic: 1,
+    save: true,
+    imageUrl: 'https://www.bing.com/fast.jpg',
+    isLive: true,
+  }
+
+  // 启动刷新：图片 20ms 返回，文章失败，音乐挂起
+  const refreshPromise = liveMod.refreshLiveContent(true, false, {
+    now: newTime,
+    fetchAllImpl: async (_ts, opts) => {
+      await new Promise((r) => setTimeout(r, 20))
+      opts?.onDomainReady?.({
+        domain: 'photos',
+        fetchedAt: newTime + 20,
+        dateKey,
+        items: [freshPhoto],
+        sources: ['Bing 每日一图'],
+        ok: true,
+      })
+      opts?.onDomainReady?.({
+        domain: 'articles',
+        fetchedAt: newTime + 30,
+        dateKey,
+        items: [],
+        sources: [],
+        ok: false,
+      })
+      await tracksGate
+      opts?.onDomainReady?.({
+        domain: 'tracks',
+        fetchedAt: newTime + 500,
+        dateKey,
+        items: [],
+        sources: [],
+        ok: false,
+      })
+      return {
+        fetchedAt: newTime + 20,
+        dateKey,
+        domainFetchedAt: { photos: newTime + 20, articles: null, tracks: null },
+        photos: [freshPhoto],
+        articles: [],
+        tracks: [],
+        sources: { photos: ['Bing 每日一图'], articles: [], tracks: [] },
+      }
+    },
+  })
+
+  // 等待图片域先行结算，此时音乐域仍在挂起！
+  await new Promise((r) => setTimeout(r, 45))
+  const mid = liveMod.useLiveStore.getState()
+  assert.equal(mid.livePhotos[0]?.id, 'live_bing_fast')
+  assert.equal(mid.domainFetchedAt.photos, newTime + 20)
+  assert.equal(mid.refreshing, true)
+  // 失败域（articles）与未完成域（tracks）必须保留旧内容和旧时间戳
+  assert.equal(mid.liveArticles[0]?.id, 'live_sspai_old')
+  assert.equal(mid.domainFetchedAt.articles, oldTime)
+  assert.equal(mid.liveTracks[0]?.id, 'live_audius_old1')
+  assert.equal(mid.domainFetchedAt.tracks, oldTime)
+
+  releaseTracks()
+  const ok = await refreshPromise
+  assert.equal(ok, true)
+  const done = liveMod.useLiveStore.getState()
+  assert.equal(done.refreshing, false)
+  assert.equal(done.domainFetchedAt.photos, newTime + 20)
+  assert.equal(done.domainFetchedAt.articles, oldTime)
+  assert.equal(done.domainFetchedAt.tracks, oldTime)
+
+  // 过时代次（generation A 挂起，generation B 先完成，generation A 迟到返回）：提交次数严格为 0
+  let releaseStaleGen
+  const staleGenGate = new Promise((resolve) => {
+    releaseStaleGen = resolve
+  })
+  const genA = liveMod.refreshLiveContent(true, false, {
+    now: newTime + 1000,
+    fetchAllImpl: async (_ts, opts) => {
+      await staleGenGate
+      opts?.onDomainReady?.({
+        domain: 'photos',
+        fetchedAt: newTime + 1000,
+        dateKey,
+        items: [{ ...freshPhoto, id: 'live_bing_stale_gen', title: '过时代次图' }],
+        sources: ['Stale'],
+        ok: true,
+      })
+      return {
+        fetchedAt: newTime + 1000,
+        dateKey,
+        domainFetchedAt: { photos: newTime + 1000, articles: null, tracks: null },
+        photos: [{ ...freshPhoto, id: 'live_bing_stale_gen', title: '过时代次图' }],
+        articles: [],
+        tracks: [],
+        sources: { photos: ['Stale'], articles: [], tracks: [] },
+      }
+    },
+  })
+
+  const genB = liveMod.refreshLiveContent(true, false, {
+    now: newTime + 2000,
+    fetchAllImpl: async (_ts, opts) => {
+      opts?.onDomainReady?.({
+        domain: 'photos',
+        fetchedAt: newTime + 2000,
+        dateKey,
+        items: [{ ...freshPhoto, id: 'live_bing_latest_gen', title: '最新代次图' }],
+        sources: ['Bing 每日一图'],
+        ok: true,
+      })
+      return {
+        fetchedAt: newTime + 2000,
+        dateKey,
+        domainFetchedAt: { photos: newTime + 2000, articles: null, tracks: null },
+        photos: [{ ...freshPhoto, id: 'live_bing_latest_gen', title: '最新代次图' }],
+        articles: [],
+        tracks: [],
+        sources: { photos: ['Bing 每日一图'], articles: [], tracks: [] },
+      }
+    },
+  })
+
+  assert.equal(await genB, true)
+  assert.equal(liveMod.useLiveStore.getState().livePhotos[0]?.id, 'live_bing_latest_gen')
+  releaseStaleGen()
+  assert.equal(await genA, false)
+  // 旧代次迟到响应严禁覆盖 B 的最新结果
+  assert.equal(liveMod.useLiveStore.getState().livePhotos[0]?.id, 'live_bing_latest_gen')
+  assert.equal(liveMod.useLiveStore.getState().domainFetchedAt.photos, newTime + 2000)
+})
+
+test('E03 / E22 · contentPrefs 与 remoteSnapshots 写失败不假成功且按域记录故障码', async () => {
+  livePrefStore.clear()
+  failWriteKeys.clear()
+  resetFaults()
+
+  const liveMod = await import(`../src/data/live.ts?e03_${Date.now()}`)
+  const samplePhoto = {
+    id: 'live_bing_snap_1',
+    title: '海湾清晨',
+    tags: ['自然'],
+    date: '2026-12-27',
+    pic: 0,
+    save: true,
+    imageUrl: 'https://www.bing.com/snap.jpg',
+    isLive: true,
+  }
+  liveMod.useLiveStore.setState({ livePhotos: [samplePhoto] })
+
+  // 1. contentPrefs 写失败：返回 false、记 prefsWrite、不改内存 prefs
+  failWriteKeys.add('contentPrefs')
+  const beforePrefs = liveMod.useLiveStore.getState().prefs
+  const prefOk = liveMod.updateContentPrefs({ wallpaperMood: '自然', musicVibe: 'jazz' })
+  assert.equal(prefOk, false)
+  assert.equal(faultCount('prefsWrite'), 1)
+  assert.deepEqual(liveMod.useLiveStore.getState().prefs, beforePrefs)
+  assert.equal(livePrefStore.has('contentPrefs'), false)
+
+  // 2. remoteSnapshots 写失败：返回 false、记 liveCache、不污染内存 snapshots
+  failWriteKeys.add('remoteSnapshots')
+  const snapOk = liveMod.rememberRemoteFavorite('photos', samplePhoto.id)
+  assert.equal(snapOk, false)
+  assert.equal(faultCount('liveCache'), 1)
+  assert.equal(liveMod.useLiveStore.getState().snapshots.photos[samplePhoto.id], undefined)
+
+  // 3. 恢复可写后两者正常持久化
+  failWriteKeys.clear()
+  assert.equal(liveMod.updateContentPrefs({ wallpaperMood: '自然' }), true)
+  assert.equal(liveMod.useLiveStore.getState().prefs.wallpaperMood, '自然')
+  assert.equal(liveMod.rememberRemoteFavorite('photos', samplePhoto.id), true)
+  assert.equal(liveMod.useLiveStore.getState().snapshots.photos[samplePhoto.id]?.title, '海湾清晨')
+  assert.ok(Array.isArray(registeredRemoteTracks))
+})
+
+test('E05/E08/E18/E22 · 预热共享解析，候选包旧快照禁存，坏条目隔离，撤回立即隐藏', async t => {
+  const { readCatalogData } = await import('../src/data/storage.ts')
+  const now = new Date(2026, 11, 27, 14, 0).getTime()
+  const photo = normalizePicsumPhotos([{ id: 7, author: '测试' }], todayDateKey(now))[0]
+  const prefs = parseContentPrefs(undefined)
+  const cache = {
+    version: 1, fetchedAt: now, dateKey: todayDateKey(now), slotIndex: editionSlot(now),
+    prefsKey: [prefs.wallpaperMood, prefs.musicVibe, [...prefs.articleSources].sort().join(',')].join('|'),
+    photos: [photo, { ...photo, tags: 42 }, { ...photo, id: 'local_1234' }],
+    articles: [{ id: 'live_ifanr_bad', title: '坏字段', body: [] }],
+    tracks: [{ id: 'live_audius_a', audiusId: 'b', title: '错配', artist: '乙', pic: 1, seconds: 180 }],
+    sources: { photos: [42, 'Picsum · Unsplash'] },
+  }
+  livePrefStore.clear()
+  runtime.extra.variant = 'preview'
+  try {
+    livePrefStore.set('liveCache', JSON.stringify(cache))
+    livePrefStore.set('remoteSnapshots', JSON.stringify({ photos: { [photo.id]: photo, bad: photo } }))
+    readCatalogData('liveCache', true)
+    readCatalogData('remoteSnapshots', true)
+    livePrefStore.clear()
+    const mod = await import('../src/data/live.ts?preview')
+    const state = mod.useLiveStore.getState()
+    assert.deepEqual(state.livePhotos, [{ ...photo, save: false }])
+    assert.deepEqual(state.liveArticles, [])
+    assert.deepEqual(state.liveTracks, [])
+    assert.deepEqual(state.sources.photos, ['Picsum · Unsplash'])
+    assert.deepEqual(Object.keys(state.snapshots.photos), [photo.id])
+    assert.equal(state.snapshots.photos[photo.id].save, false)
+    assert.equal(mod.isCacheFresh({ ...state, domainFetchedAt: {
+      photos: now, articles: now - 1800000, tracks: null,
+    } }, now), false)
+    assert.equal(readCatalogData('liveCache'), null)
+    setSourceDisabled('picsum', true)
+    assert.equal(mod.useLiveStore.getState().livePhotos.length, 0)
+    assert.ok(!mod.useLivePhotos(true).some(item => item.id === photo.id))
+    assert.equal(isSourceSaveAllowed('bing'), false)
+  } finally {
+    runtime.extra.variant = 'development'
+    resetDisabledSources()
+    livePrefStore.clear()
+  }
+
+  for (const size of [0, 24, 100]) {
+    const raw = JSON.stringify({ ...cache, photos: Array(size).fill(photo) })
+    livePrefStore.set('liveCache', raw)
+    const measure = fn => {
+      const samples = []
+      for (let round = 0; round < 9; round++) {
+        const start = performance.now()
+        for (let i = 0; i < 20; i++) fn()
+        samples.push(performance.now() - start)
+      }
+      return samples.sort((a, b) => a - b)[4].toFixed(2)
+    }
+    const baseline = measure(() => { JSON.parse(raw); JSON.parse(raw) })
+    const shared = measure(() => { readCatalogData('liveCache', true); readCatalogData('liveCache') })
+    t.diagnostic(`E08 合成目录 ${size} 张，每组 20 轮中位数，重复解析 ${baseline} ms，共享解析 ${shared} ms`)
+  }
+  livePrefStore.clear()
+})
+
+test('E19 · 同源重复去重，异常 Picsum 键不会映射到同名合法照片', () => {
+  const rows = normalizePicsumPhotos([{ id: '42' }, { id: 42 }, { id: '4/2' }, { id: 'x'.repeat(85) }], '2026-12-27')
+  assert.deepEqual(rows.map(row => row.id), ['live_picsum_42'])
+})
+
+test('E11 · 普通分段不订阅收藏快照，来源列表仅订阅自身类型', async () => {
+  const live = await import('../src/data/live.ts?subscriptions')
+  const state = live.useLiveStore.getState()
+  for (const [kind, hook] of [['photos', live.useLivePhotos], ['articles', live.useLiveArticles]]) {
+    for (const include of [false, true]) {
+      const selectors = []
+      trackedSelectors = selectors
+      try {
+        hook(include)
+      } finally {
+        trackedSelectors = undefined
+      }
+      assert.ok(selectors.length > 0)
+      for (const changed of ['photos', 'articles', 'tracks']) {
+        const next = { ...state, snapshots: { ...state.snapshots, [changed]: {} } }
+        const invalidated = selectors.some(select => !Object.is(select(state), select(next)))
+        assert.equal(invalidated, include && kind === changed)
+      }
+    }
+  }
 })

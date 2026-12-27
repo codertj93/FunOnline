@@ -4,7 +4,8 @@
  * 设计与性能约束：
  * 1. 仅由根四栏布局在非画报的一级首页挂载，二级子页自动收起；
  * 2. 顶部 2.5pt 进度细线拆分为独立叶组件（MiniProgressBar），避免高频音频时间回调重绘整个迷你条；
- * 3. 全量适配浅色/夜间主题与液态毛玻璃折射材质（iOS 26 GlassView / Android 12+ 硬件 BlurView）。
+ * 3. 全量适配浅色/夜间主题与液态毛玻璃折射材质（iOS 26 GlassView / Android 高遮蔽着色层防底字透叠 · PV05）；
+ * 4. 关闭按钮采用 48×48 逻辑像素触控热区，满足双端无障碍规范（PV08）。
  */
 import { Platform, Text, View } from 'react-native'
 import { router } from 'expo-router'
@@ -96,10 +97,10 @@ export function Mini() {
           isDark
             ? Platform.OS === 'ios'
               ? 'rgba(22, 28, 38, 0.56)'
-              : 'rgba(22, 28, 38, 0.78)'
+              : 'rgba(22, 28, 38, 0.95)'
             : Platform.OS === 'ios'
               ? 'rgba(252, 250, 245, 0.54)'
-              : 'rgba(252, 250, 245, 0.80)'
+              : 'rgba(252, 250, 245, 0.96)'
         }
         style={{
           width: '100%',
@@ -141,7 +142,7 @@ export function Mini() {
               onPress={() => router.push('/player')}
               style={[
                 s.row,
-                { flex: 1, minHeight: 44, gap: 10, paddingRight: 4 },
+                { flex: 1, minHeight: 48, gap: 10, paddingRight: 4 },
               ]}
             >
               {!compact ? (
@@ -184,8 +185,8 @@ export function Mini() {
               scaleTo={0.9}
               onPress={dismiss}
               style={{
-                width: 44,
-                height: 44,
+                width: 48,
+                height: 48,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}

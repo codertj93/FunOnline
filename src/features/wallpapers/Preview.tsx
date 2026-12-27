@@ -1,8 +1,16 @@
-/** W3 · 全屏预览。连续轨道由手势驱动，胶片与返回锚点只读取提交后的页码。 */
+/**
+ * W3 · 全屏壁纸预览（src/features/wallpapers/Preview.tsx）
+ *
+ * 交互与可靠性约束：
+ * 1. 连续轨道由 UI 线程手势驱动，胶片与返回锚点只读取提交后的页码；
+ * 2. 内部打开长收藏通过 photoOriginList(token) 恢复完整序列，支持 51–100+ 连续双向翻页（E13）；
+ * 3. 下载保存绝不锁死关闭、系统返回、下拉退出或切图：任何离开/切图或点按顶栏取消钮均立即通过 AbortController 取消下载（E07）；
+ * 4. 单图预览自动隐藏左右翻页灰钮，多图强化亮图底部对比度（PV08 / PV13）。
+ */
 import { recordVisit } from '@/data/visits'
 import { Filmstrip } from './Filmstrip'
-import { notePhotoPage, photoOrigin } from '../photoOrigin'
-import { focalOffset, panLimit, previewItems, shouldDismiss } from './geometry'
+import { notePhotoPage, photoOrigin, photoOriginList } from '../photoOrigin'
+import { focalOffset, panLimit, previewDragAxis, previewItems, shouldDismiss } from './geometry'
 import { usePane } from '@/ui/Window'
 import { project } from '@/ui/adaptive'
 import {
@@ -47,10 +55,10 @@ import {
   useLivePhotos,
 } from '@/data/live'
 import type { CatalogPhoto } from '@/data/liveSources'
-import { save } from '@/platform/save'
+import { save, type SaveResult } from '@/platform/save'
 import { Tap, Icon, c, radii, s } from '@/ui'
 import { LiquidSurface } from '@/ui/Glass'
-import { EditorialLoader } from '@/ui/Motion'
+import { EditorialLoader, SpringPressable } from '@/ui/Motion'
 import { RemoteImage } from '@/ui/RemoteImage'
 import { tapLight } from '@/ui/haptics'
 import { dialog, toast } from '@/ui/Overlay'
@@ -58,7 +66,6 @@ import { w } from '@/ui/words'
 import { Gone, Like, back } from '../library/shared'
 
 type PhotoItem = CatalogPhoto
-
 /** 邻图之间的黑色画廊间距（对标系统相册分页缝隙） */
 const PAGE_GAP = 16
 /** 预渲染前后各 2 张滑片，保证快速连续左/右滑时下一张已完成解码上屏 */
@@ -130,7 +137,11 @@ const PreviewSlide = memo(function PreviewSlide({
 export default function Preview() {
   const { id, ids, token } = useLocalSearchParams()
   const allPhotos = useLivePhotos(true)
-  const list = useMemo(() => previewItems(allPhotos, id, ids), [allPhotos, id, ids])
+  const internalIds = photoOriginList(token)
+  const list = useMemo(
+    () => previewItems(allPhotos, id, ids, internalIds),
+    [allPhotos, id, ids, internalIds],
+  )
   if (typeof id !== 'string' || !list.length) return <Gone />
   return <GalleryViewer key={JSON.stringify([token, id, list.map(photo => photo.id)])} token={token} id={id} list={list} />
 }
@@ -148,7 +159,7 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
   const [zoomed, setZoomed] = useState(false)
   const { width, height, frame, split } = usePane(true)
   const insets = useSafeAreaInsets()
-  const saving = useRef(false)
+  const saveTaskRef = useRef<AbortController | null>(null)
   const item = list[index]
   useLayoutEffect(() => {
     notePhotoPage(token, item.id)
@@ -172,9 +183,17 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
   const closeProgress = useSharedValue(reduced ? 0 : 1)
   const dragY = useSharedValue(0)
   const closing = useSharedValue(false)
-  const busySV = useSharedValue(busy)
   const [leaving, setLeaving] = useState(false)
   const [ready, setReady] = useState(reduced)
+  // 下载可中止，已提交相册的写入只能等系统回执。换图时仅解除旧任务与当前按钮的关联。
+  // 布局清理先于下一张图可交互，避免延迟到普通 effect 才中止下载。
+  useLayoutEffect(() => {
+    return () => {
+      const task = saveTaskRef.current
+      saveTaskRef.current = null
+      task?.abort()
+    }
+  }, [index, leaving])
 
   // 全屏页单独驱动背景与图片，玻璃按钮的祖先不参与透明度动画。
   useLayoutEffect(() => {
@@ -188,7 +207,7 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
   const source = index === initialIndex && !split && !zoomed &&
     width === initialSize.width && height === initialSize.height ? origin : undefined
   const dismiss = useCallback(() => {
-    if (busySV.get() || closing.get()) return
+    if (closing.get()) return
     closing.set(true)
     setLeaving(true)
     // 翻页后没有可用的返回缩略图，下拉退出时顺势滑出，避免先向上回弹。
@@ -197,7 +216,7 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
     closeProgress.set(withTiming(1, { duration: 205 }, finished => {
       if (finished) scheduleOnRN(back)
     }))
-  }, [closeProgress, dragY, busySV, closing, height, source])
+  }, [closeProgress, dragY, closing, height, source])
 
   useLayoutEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -311,9 +330,10 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
     [scale, tx, ty, savedScale, savedTx, savedTy],
   )
 
-  /** 手势提交翻页后仅同步索引与单次轻触感，不重置 pagerX（零帧闪烁） */
+  /** 手势提交翻页后同步索引与单次轻触感（切图前取消旧图下载 · E07） */
   const commitSwipe = useCallback(
     (nextIndex: number) => {
+      setBusy(false)
       tapLight()
       setZoomed(false)
       setIndex(nextIndex)
@@ -321,11 +341,12 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
     [],
   )
 
-  /** 按钮切图（上一张/下一张）：同样走 UI 线程弹簧平滑滑入 */
+  /** 按钮切图（上一张/下一张）：下载中切图同样允许，先取消旧下载再平滑滑入（E07） */
   const change = useCallback(
     (nextIndex: number) => {
-      if (busy || nextIndex < 0 || nextIndex >= list.length) return
+      if (nextIndex < 0 || nextIndex >= list.length) return
       if (nextIndex === activeIndexSV.get()) return
+      setBusy(false)
       tapLight()
       resetTransform(false)
       // 跨页点击直接定位；远处滑片未挂载，沿整条轨道播放动画会穿过空帧。
@@ -335,7 +356,7 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
       pagerX.set(adjacent ? withSpring(target, PAGE_SPRING) : target)
       setIndex(nextIndex)
     },
-    [busy, list.length, activeIndexSV, pagerX, strideSV, resetTransform],
+    [list.length, activeIndexSV, pagerX, strideSV, resetTransform],
   )
 
   const toggleZoom = useCallback(() => {
@@ -437,27 +458,22 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
           return
         }
         if (mode === 3) {
-          if (!busySV.get()) dragY.set(Math.max(0, e.translationY))
+          dragY.set(Math.max(0, e.translationY))
           return
         }
         if (mode === 0) {
-          const ax = Math.abs(e.translationX)
-          const ay = Math.abs(e.translationY)
-          if (ax < 6 && ay < 6) return
-          if (ay > ax * 1.35) {
-            panMode.set(3)
+          const axis = previewDragAxis(e.translationX, e.translationY)
+          if (!axis) return
+          panMode.set(axis)
+          if (axis === 3) {
+            dragY.set(Math.max(0, e.translationY))
             pagerX.set(-activeIndexSV.get() * strideSV.get())
             return
           }
-          panMode.set(1)
         }
 
         const sNow = strideSV.get()
         const count = countSV.get()
-        if (busySV.get()) {
-          pagerX.set(-activeIndexSV.get() * sNow + e.translationX * 0.16)
-          return
-        }
         const minX = -Math.max(0, count - 1) * sNow
         const raw = panStartPagerX.get() + e.translationX
         // 首尾越界采用顺滑橡皮筋阻尼，非越界严格 1:1 贴手跟随
@@ -474,7 +490,7 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
         const mode = panMode.get()
         panMode.set(0)
         if (mode === 3) {
-          if (success && !busySV.get() && shouldDismiss(dragY.get(), e.velocityY, heightSV.get())) {
+          if (success && shouldDismiss(dragY.get(), e.velocityY, heightSV.get())) {
             scheduleOnRN(dismiss)
           } else {
             dragY.set(withSpring(0, ZOOM_SPRING))
@@ -496,9 +512,9 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
         const wNow = widthSV.get()
         const count = countSV.get()
         const base = panStartPage.get()
-        let target = base
+        let target = activeIndexSV.get()
 
-        if (success && mode === 1 && !busySV.get() && count > 1) {
+        if (success && mode === 1 && count > 1) {
           const delta = pagerX.get() - -base * sNow
           const currentActive = activeIndexSV.get()
           const flickNext = e.translationX < -12 && e.velocityX < -380
@@ -512,14 +528,12 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
           } else if (delta > wNow * 0.22 && base - 1 >= 0) {
             target = base - 1
           }
-        } else if (busySV.get()) {
-          target = activeIndexSV.get()
         }
 
         pagerX.set(
           withSpring(-target * sNow, {
             ...PAGE_SPRING,
-            velocity: e.velocityX,
+            velocity: success && mode === 1 ? e.velocityX : 0,
           }),
         )
 
@@ -589,7 +603,6 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
     heightSV,
     strideSV,
     countSV,
-    busySV,
     activeIndexSV,
     pagerX,
     scale,
@@ -629,18 +642,22 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
   const visibleIndices: number[] = []
   for (let i = windowStart; i <= windowEnd; i++) visibleIndices.push(i)
 
-  /** 保存原图到系统相册：以系统写入回执为准，权限被拒时弹出自定义底部引导层 */
+  /** 保存原图到系统相册：支持 AbortController 随时取消，以系统回执为准并正确提示取消/超时/受限（E07） */
   async function store() {
-    if (saving.current || closing.get()) return
-    busySV.set(true)
-    saving.current = true
+    if (saveTaskRef.current || closing.get()) return
+    const controller = new AbortController()
+    saveTaskRef.current = controller
     setBusy(true)
-    const result = await save(photoDownloadSource(item), item.save).finally(() => {
-      // 禁止保存的作品会同步返回；不能依赖 React 中间态渲染释放手势锁。
-      busySV.set(false)
-      saving.current = false
+    const result = await save(photoDownloadSource(item), item.save, {
+      signal: controller.signal,
+    }).catch((): SaveResult => 'saveError')
+    const attached = saveTaskRef.current === controller
+    if (attached) {
+      saveTaskRef.current = null
       setBusy(false)
-    })
+    }
+    // 离开后不再弹出权限对话框。系统相册如已开始写入，仍按真实回执反馈。
+    if (!attached && result !== 'saved' && result !== 'saveError') return
     if (result === 'denied') {
       const goSettings = await dialog.confirm({
         title: w.denied,
@@ -651,12 +668,22 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
       if (goSettings) void Linking.openSettings()
       return
     }
+    const toastTitle: Record<Exclude<SaveResult, 'denied'>, string> = {
+      saved: w.saved,
+      restricted: w.restricted,
+      saveError: w.saveError,
+      canceled: w.saveCanceled,
+      timeout: w.saveTimeout,
+      unsupported: w.saveUnsupported,
+    }
     toast.show({
-      title: w[result],
+      title: toastTitle[result],
       tone:
         result === 'saved'
           ? 'success'
-          : result === 'saveError'
+          : result === 'saveError' ||
+              result === 'timeout' ||
+              result === 'unsupported'
             ? 'error'
             : 'info',
     })
@@ -672,7 +699,7 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
             const src = photoSource(item)
             return typeof src === 'number' ? src : src.uri
           })()}
-          cachePolicy="memory-disk"
+          cachePolicy={typeof photoSource(item) === 'number' ? 'memory' : 'memory-disk'}
           transition={0}
           accessible={false}
           contentFit="contain"
@@ -737,11 +764,14 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
                 ]}
               >
                 <View style={[s.row, { flex: 1, gap: 0 }]}>
-                  <Icon icon={Close} surface dark label={w.back} color={c.white} disabled={busy} onPress={dismiss} />
-                  {busy ? (
-                    <View
-                      accessibilityRole="progressbar"
-                      accessibilityLabel={w.saving}
+                  <Icon icon={Close} surface dark label={w.back} color={c.white} onPress={dismiss} />
+                  {busy && !leaving ? (
+                    <SpringPressable
+                      label={w.saveCancelAction}
+                      haptic
+                      scaleTo={0.92}
+                      animateOpacity={false}
+                      onPress={() => saveTaskRef.current?.abort()}
                       style={{
                         width: 48,
                         height: 48,
@@ -752,6 +782,7 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
                       <LiquidSurface
                         dark
                         glassStyle="regular"
+                        tintColor="rgba(20, 24, 32, 0.84)"
                         style={{
                           width: 40,
                           height: 40,
@@ -762,7 +793,7 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
                       >
                         <EditorialLoader size={18} color={c.lime} />
                       </LiquidSurface>
-                    </View>
+                    </SpringPressable>
                   ) : (
                     <Icon
                       icon={Download}
@@ -787,7 +818,7 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
             </Animated.View>
             <Animated.View pointerEvents="box-none" style={bottomSlide}>
               <LinearGradient
-                colors={['transparent', 'rgba(0,0,0,0.90)']}
+                colors={['transparent', 'rgba(0,0,0,0.52)', 'rgba(0,0,0,0.94)']}
                 style={{
                   paddingLeft: 12 + insets.left,
                   paddingRight: 12 + insets.right,
@@ -797,7 +828,17 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
                 }}
               >
                 <View style={s.spread}>
-                  <Icon icon={ChevronLeft} color={c.white} surface dark disabled={busy || !index} label={w.prevPhoto} onPress={() => change(index - 1)} />
+                  {list.length > 1 ? (
+                    <Icon
+                      icon={ChevronLeft}
+                      color={c.white}
+                      surface
+                      dark
+                      disabled={!index}
+                      label={w.prevPhoto}
+                      onPress={() => change(index - 1)}
+                    />
+                  ) : null}
                   <Tap
                     label={item.title + ' · ' + (fit ? w.fill : w.fit)}
                     style={[s.row, { flex: 1, minHeight: 48, justifyContent: 'center' }]}
@@ -811,27 +852,37 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
                     </Text>
                     {fit ? <Maximize size={16} color={c.white} /> : <Fit size={16} color={c.white} />}
                   </Tap>
-                  <Icon icon={ChevronRight} color={c.white} surface dark disabled={busy || index === list.length - 1} label={w.nextPhoto} onPress={() => change(index + 1)} />
+                  {list.length > 1 ? (
+                    <Icon
+                      icon={ChevronRight}
+                      color={c.white}
+                      surface
+                      dark
+                      disabled={index === list.length - 1}
+                      label={w.nextPhoto}
+                      onPress={() => change(index + 1)}
+                    />
+                  ) : null}
                 </View>
                 {item.credit || item.sourceName ? (
                   <Text
                     numberOfLines={1}
                     style={[
                       s.caption,
-                      { color: 'rgba(255,255,255,0.74)', textAlign: 'center', fontSize: 12 },
+                      { color: 'rgba(255,255,255,0.78)', textAlign: 'center', fontSize: 12 },
                     ]}
                   >
                     {[item.sourceName, item.credit].filter(Boolean).join(' · ')}
                   </Text>
                 ) : null}
                 {list.length > 1 && height > 265 && (
-                  <Filmstrip items={list} active={index} disabled={busy} onChange={change} width={width} />
+                  <Filmstrip items={list} active={index} disabled={false} onChange={change} width={width} />
                 )}
               </LinearGradient>
             </Animated.View>
           </View>
         )}
-        {busy ? (
+        {busy && !leaving ? (
           <View
             pointerEvents="none"
             accessibilityLiveRegion="polite"

@@ -1,4 +1,4 @@
-/** 画报封面、收藏册与个人设置的显示及读屏文案。 */
+/** 画报封面、收藏册与个人设置的显示及读屏文案（PV10：中文优先、缩短挤压窄屏的刊号）。 */
 export const editionCopy = {
   gallery: '壁纸库',
   previous: '上一期',
@@ -21,9 +21,6 @@ export const editionCopy = {
   large: '放大文章正文',
   prefs: '阅读与记录',
   vol: (i: number, n: number) =>
-    'VOL. ' +
-    String(i + 1).padStart(2, '0') +
-    '   /   ' +
-    String(n).padStart(2, '0'),
-  count: (n: number) => 'MY COLLECTION   /   ' + String(n).padStart(2, '0'),
+    `第 ${String(i + 1).padStart(2, '0')} / ${String(n).padStart(2, '0')} 期`,
+  count: (n: number) => `共收藏 ${n} 项`,
 }

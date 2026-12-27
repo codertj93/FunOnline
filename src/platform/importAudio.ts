@@ -1,11 +1,13 @@
 /**
- * 双端本地音乐批量导入、内嵌封面/标签提取与时长探测适配器（iOS / Android）
+ * 双端本地音乐批量导入、内嵌封面/标签提取、体积预算与私有目录安全回收适配器（iOS / Android · E16 / E22）
  *
- * 权限与存储策略：
- * - 文件选择：通过 expo-document-picker（type='audio/*' + multiple=true）按需单选或多选导入，零全局媒体读权限；
- * - 文件夹批量导入（Android）：通过 StorageAccessFramework（ACTION_OPEN_DOCUMENT_TREE）一次性扫描导入整目录音频；
- * - 元数据与封面解析：通过纯 TS 二进制解析器提取 MP3（ID3v2 APIC/TIT2/TPE1）、M4A（covr/©nam/©ART）、
- *   FLAC（PICTURE/VORBIS_COMMENT）的内嵌封面与真实歌名/歌手，封面持久化至应用私有目录，删曲同步清理。
+ * 权限、体积与存储安全策略：
+ * 1. 文件选择：通过 expo-document-picker（type='audio/*' + multiple=true）按需单选或多选导入，零全局媒体读权限；
+ * 2. 文件夹批量导入（Android）：通过 StorageAccessFramework（ACTION_OPEN_DOCUMENT_TREE）一次性扫描导入整目录音频；
+ * 3. 体积预算校验（E16）：导入前后双向校验文件大小（0 < size <= 150 MB），拒绝超限或空文件并立即回收临时拷贝；
+ * 4. 私有目录归属校验与删除补偿（E16 / E22）：删除前严格核验 URI 归属应用私有音频/封面目录
+ *    （兼容旧绝对路径段 `/funonline-audio/` 与 `/funonline-audio-covers/`），严禁越界删除外部文件；
+ *    删除失败统一计入 `audioCleanup` 故障码并登记待补偿清理队列。
  */
 import { Platform } from 'react-native'
 import * as DocumentPicker from 'expo-document-picker'
@@ -14,7 +16,11 @@ import * as FileSystem from 'expo-file-system/legacy'
 import {
   addLocalTracks,
   getLocalTracks,
+  isOwnedLocalMediaUri,
   isSupportedAudioFile,
+  SUPPORTED_AUDIO_EXTENSIONS,
+  LOCAL_AUDIO_DIR_NAME,
+  LOCAL_COVER_DIR_NAME,
   parseAudioFilename,
   pickCoverIndex,
   removeLocalTrackRecord,
@@ -23,8 +29,8 @@ import {
 import { extractAudioMetadataFromFile } from '@/platform/audioMetadata'
 import { recordFault } from '@/platform/diagnostics'
 
-const AUDIO_DIR_NAME = 'funonline-audio'
-const COVER_DIR_NAME = 'funonline-audio-covers'
+/** 单首本地音频允许导入的最大体积上限（150 MB · E16）。 */
+export const MAX_AUDIO_IMPORT_BYTES = 150 * 1024 * 1024
 
 export type ImportAudioResult = {
   canceled: boolean
@@ -36,11 +42,59 @@ export type ImportAudioResult = {
 
 export type ImportProgress = (done: number, total: number) => void
 
-type IncomingAsset = {
+export type IncomingAsset = {
   uri: string
   name: string
   mimeType?: string
   size?: number
+}
+
+/** 记录删除失败的私有目录文件，供后续机会性补偿回收（E16）。 */
+const pendingCleanups = new Map<string, 'audio' | 'cover'>()
+
+/** 返回当前等待补偿清理的私有音频/封面 URI 列表。 */
+export function getPendingAudioCleanups(): string[] {
+  return Array.from(pendingCleanups.keys())
+}
+
+/**
+ * 严格校验目标 URI 归属应用私有目录后执行删除（E16 / E22）：
+ * - 非私有目录路径直接拒删并返回 false，绝不越界删除外部文件；
+ * - 删除失败登记到 `pendingCleanups` 并记录 `audioCleanup` 故障码。
+ */
+async function safeDeleteOwnedMedia(
+  uri: string | undefined,
+  kind: 'audio' | 'cover',
+): Promise<boolean> {
+  if (!uri) return true
+  const root = FileSystem.documentDirectory
+  if (!root || !uri.startsWith(root.replace(/\/?$/, '/')) || !isOwnedLocalMediaUri(uri, kind, root)) {
+    return false
+  }
+  // 删除补偿可能晚于再次导入，必须再次核对当前引用。
+  if (getLocalTracks().some(track => track.uri === uri || track.coverUri === uri)) {
+    pendingCleanups.delete(uri)
+    return false
+  }
+  try {
+    await FileSystem.deleteAsync(uri, { idempotent: true })
+    pendingCleanups.delete(uri)
+    return true
+  } catch {
+    pendingCleanups.set(uri, kind)
+    recordFault('audioCleanup')
+    return false
+  }
+}
+
+/** 重试清理此前删除失败的私有目录文件，返回本次成功回收的文件数量。 */
+export async function flushPendingAudioCleanups(): Promise<number> {
+  let cleaned = 0
+  for (const [uri, kind] of Array.from(pendingCleanups.entries())) {
+    const ok = await safeDeleteOwnedMedia(uri, kind)
+    if (ok) cleaned += 1
+  }
+  return cleaned
 }
 
 function makeTrackId(name: string, index: number): string {
@@ -99,10 +153,11 @@ async function probeDurationSeconds(uri: string): Promise<number> {
       try {
         p.release()
       } catch {
-        /* ignore probe release error */
+        recordFault('audioRelease')
       }
     }
   } catch {
+    recordFault('audioSession')
     return 0
   }
 }
@@ -111,7 +166,8 @@ async function probeDurationSeconds(uri: string): Promise<number> {
 async function ensurePrivateDir(folderName: string): Promise<string> {
   const base = FileSystem.documentDirectory
   if (!base) throw Error('DOCUMENT_DIR_UNAVAILABLE')
-  const dir = `${base}${folderName}/`
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`
+  const dir = `${normalizedBase}${folderName}/`
   const info = await FileSystem.getInfoAsync(dir)
   if (!info.exists) {
     await FileSystem.makeDirectoryAsync(dir, { intermediates: true })
@@ -133,18 +189,27 @@ async function persistCoverBytes(
     file.write(bytes)
     return coverUri
   } catch {
-    await FileSystem.deleteAsync(coverUri, { idempotent: true }).catch(() => {})
+    await safeDeleteOwnedMedia(coverUri, 'cover')
     return undefined
   }
 }
 
-/** 统一批量导入管线：去重、拷贝至私有存储、解析 ID3/MP4/FLAC 封面与标签、探测时长并落盘。 */
-async function processIncomingAssets(
+/**
+ * 统一批量导入管线（导出以支持无 UI 单元测试验证 E16 体积预算与清理闭环）：
+ * 格式白名单 -> 预检体积上限 -> 拷贝至私有存储 -> 实测体积校验（0 < size <= 150 MB）->
+ * 解析 ID3/MP4/FLAC 封面与标签 -> 去重 -> 探测时长并落盘。
+ */
+export async function processIncomingAssets(
   assets: IncomingAsset[],
   onProgress?: ImportProgress,
 ): Promise<ImportAudioResult> {
   if (!assets.length) {
     return { canceled: false, imported: [], duplicates: 0, rejected: 0, failed: 0 }
+  }
+
+  // 顺手重试之前未完成的补偿清理，不阻塞本次导入
+  if (pendingCleanups.size > 0) {
+    void flushPendingAudioCleanups()
   }
 
   const existing = getLocalTracks()
@@ -160,8 +225,8 @@ async function processIncomingAssets(
   let coverDir: string
   try {
     ;[audioDir, coverDir] = await Promise.all([
-      ensurePrivateDir(AUDIO_DIR_NAME),
-      ensurePrivateDir(COVER_DIR_NAME),
+      ensurePrivateDir(LOCAL_AUDIO_DIR_NAME),
+      ensurePrivateDir(LOCAL_COVER_DIR_NAME),
     ])
   } catch {
     recordFault('audioSnapshot')
@@ -188,8 +253,19 @@ async function processIncomingAssets(
       continue
     }
 
+    // 导入前体积预检：选择器已上报超限时直接拒绝，避免无效拷贝占满磁盘（E16）
+    if (
+      typeof asset.size === 'number' &&
+      Number.isFinite(asset.size) &&
+      asset.size > MAX_AUDIO_IMPORT_BYTES
+    ) {
+      rejected++
+      continue
+    }
+
     const parsedName = parseAudioFilename(rawName)
-    const initialSize = asset.size ?? 0
+    const initialSize =
+      typeof asset.size === 'number' && Number.isFinite(asset.size) ? asset.size : 0
     const nameKey = `${rawName.toLowerCase()}|${initialSize}`
     if (initialSize > 0 && existingNameSizeKeys.has(nameKey)) {
       duplicates++
@@ -197,7 +273,7 @@ async function processIncomingAssets(
     }
 
     const id = makeTrackId(rawName, i)
-    const ext = parsedName.ext || 'mp3'
+    const ext = SUPPORTED_AUDIO_EXTENSIONS.has(parsedName.ext) ? parsedName.ext : 'mp3'
     const targetUri = `${audioDir}${id}.${ext}`
     let savedCoverUri: string | undefined
 
@@ -207,7 +283,19 @@ async function processIncomingAssets(
       const finalSize =
         stat.exists && 'size' in stat && typeof stat.size === 'number'
           ? stat.size
-          : initialSize
+          : 0
+
+      // 导入后实测体积校验：拒绝 0 字节、不存在或超过 150 MB 的文件，并立即清理拷贝文件（E16）
+      if (
+        !stat.exists ||
+        !Number.isFinite(finalSize) ||
+        finalSize <= 0 ||
+        finalSize > MAX_AUDIO_IMPORT_BYTES
+      ) {
+        rejected++
+        await safeDeleteOwnedMedia(targetUri, 'audio')
+        continue
+      }
 
       // 解析 MP3 / M4A / FLAC 内嵌标签与封面图
       const embedded = await extractAudioMetadataFromFile(targetUri)
@@ -225,7 +313,7 @@ async function processIncomingAssets(
       const dupKey = `${finalTitle.toLowerCase()}|${finalArtist.toLowerCase()}|${finalSize}`
       if (finalSize > 0 && existingKeys.has(dupKey)) {
         duplicates++
-        await FileSystem.deleteAsync(targetUri, { idempotent: true }).catch(() => {})
+        await safeDeleteOwnedMedia(targetUri, 'audio')
         continue
       }
 
@@ -258,18 +346,18 @@ async function processIncomingAssets(
     } catch {
       failed++
       recordFault('audioSession')
-      await FileSystem.deleteAsync(targetUri, { idempotent: true }).catch(() => {})
+      await safeDeleteOwnedMedia(targetUri, 'audio')
       if (savedCoverUri) {
-        await FileSystem.deleteAsync(savedCoverUri, { idempotent: true }).catch(() => {})
+        await safeDeleteOwnedMedia(savedCoverUri, 'cover')
       }
     }
   }
 
   if (imported.length > 0 && !addLocalTracks(imported)) {
     for (const item of imported) {
-      await FileSystem.deleteAsync(item.uri, { idempotent: true }).catch(() => {})
+      await safeDeleteOwnedMedia(item.uri, 'audio')
       if (item.coverUri) {
-        await FileSystem.deleteAsync(item.coverUri, { idempotent: true }).catch(() => {})
+        await safeDeleteOwnedMedia(item.coverUri, 'cover')
       }
     }
     return {
@@ -365,17 +453,16 @@ export async function importLocalAudioFolder(
   return processIncomingAssets(audioAssets, onProgress)
 }
 
-/** 删除本地导入曲目并同步回收其私有磁盘音频文件与解析封面图。 */
+/**
+ * 删除本地导入曲目并安全回收其私有磁盘音频文件与解析封面图（E16 / E22）。
+ * 删除前校验私有目录归属，绝不越界删除外部文件；删除失败记 `audioCleanup` 并登记补偿清理。
+ */
 export async function deleteLocalAudioTrack(id: string): Promise<boolean> {
   const removed = removeLocalTrackRecord(id)
   if (!removed) return false
-  await FileSystem.deleteAsync(removed.uri, { idempotent: true }).catch(() => {
-    recordFault('photoCleanup')
-  })
+  await safeDeleteOwnedMedia(removed.uri, 'audio')
   if (removed.coverUri) {
-    await FileSystem.deleteAsync(removed.coverUri, { idempotent: true }).catch(() => {
-      recordFault('photoCleanup')
-    })
+    await safeDeleteOwnedMedia(removed.coverUri, 'cover')
   }
   return true
 }

@@ -19,7 +19,7 @@ const config: ExpoConfig = {
   ios: { bundleIdentifier: id },
   android: {
     package: id,
-    versionCode: 4,
+    versionCode: 5,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#F8EFDF',
@@ -36,6 +36,7 @@ const config: ExpoConfig = {
   plugins: [
     './plugins/withAndroidToolchain',
     './plugins/withAndroidPackaging',
+    './plugins/withAndroidSystemBars',
     'expo-router',
     'expo-sqlite',
     [
@@ -79,7 +80,7 @@ const config: ExpoConfig = {
   ],
   extra: {
     variant,
-    androidBuild: 4,
+    androidBuild: 5,
     androidDownloadUrl: 'https://www.pgyer.com/suishenhuabao',
     eas: { projectId },
   },

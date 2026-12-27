@@ -3,6 +3,7 @@ export const musicCopy = {
   tabs: ['推荐', '全部曲目', '本地音乐', '最近播放'],
   collection: '画报原声',
   issue: '本期配乐',
+  issueNumber: (index: number) => `第 ${String(index + 1).padStart(2, '0')} 期`,
   playlists: '曲风歌单',
   all: (n: number) => '全部 ' + n + ' 首',
   count: (n: number) => n + ' 首',

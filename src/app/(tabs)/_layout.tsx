@@ -83,8 +83,9 @@ function FloatingTabBar({
   const book = split?.axis === 'vertical'
   const table = split?.axis === 'horizontal'
   // 横屏侧栏仅承载导航，Mini 仍在内容区底部。折叠时两者进入独立区域。
-  const barHeight = Math.max(62, Math.ceil(38 + 15 * fontScale))
-  const labels = fontScale <= 2 && (!rail || fontScale <= 1.6)
+  // 无障碍超大字下保留可辨识中文标签并通过受控缩放上限防裁切，避免底栏退化为纯无字图标（PV08）
+  const barHeight = Math.max(62, Math.min(82, Math.ceil(38 + 15 * Math.min(fontScale, 1.45))))
+  const labels = true
   const [barWidth, setBarWidth] = useState(0)
   const translateX = useSharedValue(0)
   const count = sections.length
@@ -277,6 +278,7 @@ function FloatingTabBar({
                   <tab.Glyph size={24} color={color} active={focused} />
                   {labels ? <Text
                     numberOfLines={1}
+                    maxFontSizeMultiplier={rail ? 1.25 : 1.45}
                     style={{
                       color,
                       fontSize: 11,

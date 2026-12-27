@@ -1,12 +1,16 @@
 /**
  * 零密钥开放活数据采集与标准化引擎（壁纸 / 文章 / 音乐 / 每日策展）
  *
- * 选型原则（全部免费、免 API Key、无敏感凭据、支持离线优雅降级）：
+ * 选型原则与工程约束（全部免费、免 API Key、无敏感凭据、支持离线优雅降级）：
  * 1. 壁纸：Bing 每日一图（zh-CN 中文标题与摄影师版权署名）+ Lorem Picsum（精选 Unsplash 摄影）；
+ *    低置信度标题与无题材元数据的 Picsum 作品不虚构分类标签（PV07），仅入「全部」；
  * 2. 阅读：爱范儿 RSS + 理想生活实验室 RSS + 少数派 RSS + 一言（诗词/文学/哲学每日短笺）；
- * 3. 音乐：Audius 开放音乐网络（零密钥免认证，支持按风格筛选与直连 audio/mpeg 流媒体）；
- * 4. 每日画报：按本地自然日（YYYY-MM-DD）确定性编排 4–6 期「一图 · 一文 · 一曲」组合。
+ * 3. 音乐：Audius 开放音乐网络（零密钥免认证，清洗异常字符 ID 时附稳定哈希防碰撞 · E19）；
+ * 4. 逐源权利矩阵与撤回控制（E18）：按源显式声明展示/存图/流播/后台/撤回/核验状态，撤回或禁存时置 save=false；
+ * 5. 按域独立并行结算（E06）：壁纸、阅读、音乐三域互不阻塞，支持 `onDomainReady` 增量发布。
  */
+import { audiusTrackId, stableSlug } from './rules'
+import { isSourceDisabled, isSourceSaveAllowed, imageHostSource } from './sourceRights'
 import { httpGetJson, httpGetText } from './http'
 import { normalizeHttpsUrl, parseFeedXml } from './rss'
 
@@ -68,9 +72,44 @@ export type CuratedEdition = {
   isLive?: boolean
 }
 
+export type LiveDomain = 'photos' | 'articles' | 'tracks'
+
+export type DomainFetchedAt = {
+  photos: number | null
+  articles: number | null
+  tracks: number | null
+}
+
+export type LiveDomainResult =
+  | {
+      domain: 'photos'
+      fetchedAt: number
+      dateKey: string
+      items: CatalogPhoto[]
+      sources: string[]
+      ok: boolean
+    }
+  | {
+      domain: 'articles'
+      fetchedAt: number
+      dateKey: string
+      items: CatalogArticle[]
+      sources: string[]
+      ok: boolean
+    }
+  | {
+      domain: 'tracks'
+      fetchedAt: number
+      dateKey: string
+      items: LiveTrack[]
+      sources: string[]
+      ok: boolean
+    }
+
 export type LiveFetchReport = {
   fetchedAt: number
   dateKey: string
+  domainFetchedAt: DomainFetchedAt
   photos: CatalogPhoto[]
   articles: CatalogArticle[]
   tracks: LiveTrack[]
@@ -81,11 +120,24 @@ export type LiveFetchReport = {
   }
 }
 
+export type FetchAllLiveOptions = {
+  prefs?: ContentPreferences
+  pageOffset?: number
+  /** 单域结算后立即回调（E06），便于快域先上屏而不等待慢域 */
+  onDomainReady?: (result: LiveDomainResult) => void
+  /** 外部取消信号，用于过时代次或取消时中止剩余网络请求 */
+  signal?: AbortSignal
+  /** 自定义 fetch 实现（便于单元测试注入可控延迟与故障） */
+  fetchImpl?: typeof fetch
+}
+
 export type LiveSourceState = 'live' | 'cached' | 'fallback'
 
 export type WallpaperMood = 'all' | '自然' | '城市' | '静物'
 export type ArticleSourceKey = 'toodaylab' | 'ifanr' | 'sspai' | 'hitokoto'
 export type MusicVibe = 'lofi' | 'ambient' | 'jazz' | 'electronic' | 'acoustic'
+
+export * from './sourceRights'
 
 export type ContentPreferences = {
   wallpaperMood: WallpaperMood
@@ -210,15 +262,7 @@ export function editionSlot(now = Date.now()): 0 | 1 | 2 | 3 {
   return 3
 }
 
-/** 短 FNV-1a 哈希（仅输出 [a-z0-9]），确保所有远端条目的稳定 ID 严格通过 SQLite validId 校验。 */
-export function stableSlug(seed: string): string {
-  let hash = 2166136261
-  for (let i = 0; i < seed.length; i++) {
-    hash ^= seed.charCodeAt(i)
-    hash = Math.imul(hash, 16777619)
-  }
-  return (hash >>> 0).toString(36)
-}
+export { stableSlug } from './rules'
 
 function picFallback(seed: string): number {
   let hash = 2166136261
@@ -229,7 +273,11 @@ function picFallback(seed: string): number {
   return Math.abs(hash) % 15
 }
 
-/** 根据标题与版权描述智能映射至画报壁纸库标准中文分类标签。 */
+/**
+ * 根据高置信度标题与地点关键词映射至壁纸库中文分类标签（PV07）：
+ * - 移除裸「夜」对城市/建筑的误判、裸「光」「影」对静物的误判以及裸「塔」对海边灯塔的误判；
+ * - 未命中任何高置信度关键词时返回空数组 `[]`，仅出现在「全部」视图中，绝不虚构分类。
+ */
 export function inferPhotoTags(text: string): string[] {
   const tags = new Set<string>()
   const lower = text.toLowerCase()
@@ -240,14 +288,13 @@ export function inferPhotoTags(text: string): string[] {
   if (/山|峰|林|雪|冰|湖|河|谷|花|树|鸟|动物|公园|沙漠|草原|forest|mountain|lake|snow|nature|park|desert/.test(lower)) {
     tags.add('自然')
   }
-  if (/城|街|桥|塔|建筑|屋|村|广场|电车|夜|city|urban|street|bridge|architecture|building|town/.test(lower)) {
+  if (/城市|都市|市区|街角|街道|街头|桥梁|大桥|建筑|屋檐|古城|城镇|广场|电车|高楼|摩天|塔楼|铁塔|古塔|city|urban|street|bridge|architecture|building|town/.test(lower)) {
     tags.add('城市')
     tags.add('建筑')
   }
-  if (/光|影|静物|器|杯|书|唱片|黑胶|茶|室内|玻璃|abstract|still|minimal|interior|shadow/.test(lower)) {
+  if (/静物|器皿|瓷器|茶杯|咖啡杯|咖啡|书桌|书架|唱片|黑胶|茶具|室内|玻璃|still\s*life|minimal|interior|ceramic|vinyl/.test(lower)) {
     tags.add('静物')
   }
-  if (tags.size === 0) tags.add('自然')
   return Array.from(tags)
 }
 
@@ -267,7 +314,9 @@ export function normalizeBingPhotos(
   const images = (payload as { images?: unknown }).images
   if (!Array.isArray(images)) return []
 
+  const allowSave = isSourceSaveAllowed('bing')
   const results: CatalogPhoto[] = []
+  const seen = new Set<string>()
   for (let i = 0; i < images.length; i++) {
     const raw = images[i] as Record<string, unknown> | null
     if (!raw || typeof raw !== 'object') continue
@@ -276,7 +325,7 @@ export function normalizeBingPhotos(
     const fullUrl = relUrl.startsWith('http')
       ? normalizeHttpsUrl(relUrl, true)
       : normalizeHttpsUrl(`https://www.bing.com${relUrl.startsWith('/') ? '' : '/'}${relUrl}`)
-    if (!fullUrl) continue
+    if (!fullUrl || imageHostSource(fullUrl) !== 'bing') continue
 
     const rawTitle = typeof raw.title === 'string' ? raw.title.trim() : ''
     const copyright = typeof raw.copyright === 'string' ? raw.copyright.trim() : ''
@@ -291,6 +340,8 @@ export function normalizeBingPhotos(
     )
     const idSeed = typeof raw.urlbase === 'string' && raw.urlbase ? raw.urlbase : fullUrl
     const id = `live_bing_${date.replace(/-/g, '')}_${stableSlug(idSeed)}`
+    if (seen.has(id)) continue
+    seen.add(id)
 
     results.push({
       id,
@@ -298,7 +349,7 @@ export function normalizeBingPhotos(
       tags: inferPhotoTags(`${title} ${place}`),
       date,
       pic: picFallback(id),
-      save: true,
+      save: allowSave,
       imageUrl: fullUrl,
       downloadUrl: fullUrl,
       sourceName: 'Bing 每日一图',
@@ -311,28 +362,28 @@ export function normalizeBingPhotos(
   return results
 }
 
-/** 解析 Picsum（精选 Unsplash 摄影）列表为标准 CatalogPhoto 列表。 */
+/**
+ * 解析 Picsum（精选 Unsplash 摄影）列表为标准 CatalogPhoto 列表（PV07 / E18）：
+ * Picsum 接口不包含真实题材元数据，禁止按 ID 模运算虚构「城市/静物/自然」分类标签，
+ * 统一保留真实摄影师署名与空标签 `[]`，仅出现在「全部」中避免误归类。
+ */
 export function normalizePicsumPhotos(
   payload: unknown,
   dateKey: string,
 ): CatalogPhoto[] {
   if (!Array.isArray(payload)) return []
-  const themes = [
-    { label: '晨雾光影', tags: ['自然', '光影'] },
-    { label: '城市切片', tags: ['城市', '建筑'] },
-    { label: '静物素描', tags: ['静物', '光影'] },
-    { label: '远方地平线', tags: ['自然', '海岸'] },
-    { label: '街角几何', tags: ['城市', '建筑'] },
-    { label: '慢节奏午后', tags: ['静物', '自然'] },
-  ]
+  const allowSave = isSourceSaveAllowed('picsum')
   const results: CatalogPhoto[] = []
+  const seen = new Set<string>()
   for (let i = 0; i < payload.length; i++) {
     const raw = payload[i] as Record<string, unknown> | null
     if (!raw || typeof raw !== 'object') continue
-    const rawId = typeof raw.id === 'string' || typeof raw.id === 'number'
-      ? String(raw.id).replace(/[^a-zA-Z0-9_-]/g, '')
-      : ''
-    if (!rawId) continue
+    const rawId =
+      typeof raw.id === 'string' || typeof raw.id === 'number'
+        ? String(raw.id)
+        : ''
+    if (!/^[a-zA-Z0-9_-]{1,84}$/.test(rawId) || seen.has(rawId)) continue
+    seen.add(rawId)
     const author =
       typeof raw.author === 'string' && raw.author.trim()
         ? raw.author.trim()
@@ -343,15 +394,14 @@ export function normalizePicsumPhotos(
         : 'https://unsplash.com/'
     const previewUrl = `https://picsum.photos/id/${rawId}/1080/1440`
     const downloadUrl = `https://picsum.photos/id/${rawId}/1440/1920`
-    const theme = themes[(Number(rawId) || i) % themes.length]
 
     results.push({
       id: `live_picsum_${rawId}`,
-      title: `${theme.label} · ${author.split(' ')[0]}`,
-      tags: theme.tags,
+      title: Array.from(`摄影精选 · ${author}`).slice(0, 32).join(''),
+      tags: [],
       date: dateKey,
       pic: picFallback(rawId),
-      save: true,
+      save: allowSave,
       imageUrl: previewUrl,
       downloadUrl,
       sourceName: 'Picsum · Unsplash',
@@ -462,20 +512,25 @@ export function normalizeHitokotoEssay(
   }
 }
 
-/** 将 Audius 开放接口曲目标准化为可直接流播的 LiveTrack 列表（过滤超长混音与不可流播条目）。 */
+/**
+ * 将 Audius 开放接口曲目标准化为可直接流播的 LiveTrack 列表（过滤超长混音与不可流播条目）。
+ * 异常字符 ID 清洗后若与原始 `audiusId` 不一致，附加 `_${stableSlug(rawId)}` 防止不同原始 ID 碰撞（E19）；
+ * 常规纯 `[a-zA-Z0-9_-]` ID 完全保留 `live_audius_${safeId}` 历史兼容格式。
+ */
 export function normalizeAudiusTracks(payload: unknown, limit = 10): LiveTrack[] {
   if (!payload || typeof payload !== 'object' || !('data' in payload)) return []
   const rows = (payload as { data?: unknown }).data
   if (!Array.isArray(rows)) return []
 
   const results: LiveTrack[] = []
-  const seen = new Set<string>()
+  const seenRaw = new Set<string>()
+  const seenIds = new Set<string>()
   for (const item of rows) {
     if (results.length >= limit) break
     if (!item || typeof item !== 'object') continue
     const raw = item as Record<string, unknown>
     const rawId = typeof raw.id === 'string' ? raw.id.trim() : ''
-    if (!rawId || seen.has(rawId)) continue
+    if (!rawId || seenRaw.has(rawId)) continue
     if (raw.is_streamable === false) continue
 
     const duration = typeof raw.duration === 'number' && Number.isFinite(raw.duration)
@@ -506,10 +561,11 @@ export function normalizeAudiusTracks(payload: unknown, limit = 10): LiveTrack[]
       null
     const coverUrl = normalizeHttpsUrl(coverCandidate, false) ?? undefined
 
-    const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '')
-    if (!safeId) continue
-    seen.add(rawId)
-    const id = `live_audius_${safeId}`
+    const id = audiusTrackId(rawId)
+    if (!id || seenIds.has(id)) continue
+    seenRaw.add(rawId)
+    seenIds.add(id)
+
     const permalink =
       typeof raw.permalink === 'string' && raw.permalink.startsWith('/')
         ? normalizeHttpsUrl(`https://audius.co${raw.permalink}`)
@@ -595,193 +651,282 @@ export function buildCuratedEditions(params: {
 }
 
 /**
- * 并行拉取全站免费零密钥实时数据源，单源超时或失败互不阻塞。
- * 底层统一经由 `http.ts` 发起安全 HTTPS 请求（支持单次瞬断退避重试），
- * 并按用户本机内容偏好（壁纸题材、阅读来源开关、音乐曲风）与探索翻页偏移定制返回结果。
+ * 按域并行拉取全站免费零密钥实时数据源，壁纸 / 阅读 / 音乐三域独立结算互不阻塞（E06）。
+ * 每域完成时立即触发 `options.onDomainReady` 增量回调，使快域（如壁纸）先上屏而不等待慢域（如 Audius）；
+ * 被运行期撤回/禁用的源自动跳过网络请求（E18）。
  */
 export async function fetchAllLiveSources(
-  now = Date.now(),
-  options?: { prefs?: ContentPreferences; pageOffset?: number },
+  now?: number,
+  options?: FetchAllLiveOptions,
 ): Promise<LiveFetchReport> {
-  const dateKey = todayDateKey(now)
+  const hasFixedNow = typeof now === 'number' && Number.isFinite(now)
+  const startNow = hasFixedNow ? now : Date.now()
+  const stamp = () => (hasFixedNow ? startNow : Date.now())
+  const dateKey = todayDateKey(startNow)
   const prefs = options?.prefs ?? DEFAULT_CONTENT_PREFS
   const offset = Math.max(0, Math.floor(options?.pageOffset ?? 0))
   // 根据自然日 + 「换一批」偏移滚动 Picsum 分页（1–28 页），每次探索都能看到新摄影
   const daySeed = ((Number(dateKey.replace(/-/g, '')) + offset) % 28) + 1
   const enabledSources = new Set<ArticleSourceKey>(prefs.articleSources)
+  const signal = options?.signal
+  const fetchImpl = options?.fetchImpl
 
-  const [
-    bingRes,
-    picsumRes,
-    toodayRes,
-    ifanrRes,
-    sspaiRes,
-    hitokotoRes,
-    audiusVibeRes,
-    audiusTrendingRes,
-  ] = await Promise.allSettled([
-    httpGetJson(
-      'https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=zh-CN',
-      { timeoutMs: 6500, retries: 1 },
-    ),
-    httpGetJson(`https://picsum.photos/v2/list?page=${daySeed}&limit=10`, {
-      timeoutMs: 6500,
-      retries: 1,
-    }),
-    enabledSources.has('toodaylab')
-      ? httpGetText('https://www.toodaylab.com/feed', {
-          timeoutMs: 6500,
-          retries: 1,
-        })
-      : Promise.resolve(''),
-    enabledSources.has('ifanr')
-      ? httpGetText('https://www.ifanr.com/feed', {
-          timeoutMs: 6500,
-          retries: 1,
-        })
-      : Promise.resolve(''),
-    enabledSources.has('sspai')
-      ? httpGetText('https://sspai.com/feed', {
-          timeoutMs: 6500,
-          retries: 1,
-        })
-      : Promise.resolve(''),
-    enabledSources.has('hitokoto')
-      ? Promise.allSettled([
-          httpGetJson('https://v1.hitokoto.cn/?c=i&encode=json', {
-            timeoutMs: 5000,
+  let firstPhotoUrl: string | undefined
+
+  // 1. 图片域独立拉取与结算
+  const photosTask = (async () => {
+    const [bingRes, picsumRes] = await Promise.allSettled([
+      isSourceDisabled('bing')
+        ? Promise.resolve(null)
+        : httpGetJson(
+            'https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=zh-CN',
+            { timeoutMs: 6500, retries: 1, signal, fetchImpl },
+          ),
+      isSourceDisabled('picsum')
+        ? Promise.resolve(null)
+        : httpGetJson(`https://picsum.photos/v2/list?page=${daySeed}&limit=10`, {
+            timeoutMs: 6500,
+            retries: 1,
+            signal,
+            fetchImpl,
           }),
-          httpGetJson('https://v1.hitokoto.cn/?c=d&encode=json', {
-            timeoutMs: 5000,
-          }),
-          httpGetJson('https://v1.hitokoto.cn/?c=k&encode=json', {
-            timeoutMs: 5000,
-          }),
+    ])
+
+    const photoSources: string[] = []
+    const rawPhotos: CatalogPhoto[] = []
+    if (!isSourceDisabled('bing') && bingRes.status === 'fulfilled' && bingRes.value) {
+      const bing = normalizeBingPhotos(bingRes.value, dateKey)
+      if (bing.length) {
+        rawPhotos.push(...bing)
+        photoSources.push('Bing 每日一图')
+      }
+    }
+    if (!isSourceDisabled('picsum') && picsumRes.status === 'fulfilled' && picsumRes.value) {
+      const picsum = normalizePicsumPhotos(picsumRes.value, dateKey)
+      if (picsum.length) {
+        rawPhotos.push(...picsum)
+        photoSources.push('Picsum · Unsplash')
+      }
+    }
+    // 若用户执行了「换一批」(offset > 0)，将新拉取的 Picsum 摄影置于 Bing 之前提升新鲜感
+    const orderedPhotos =
+      offset > 0
+        ? [
+            ...rawPhotos.filter((p) => p.id.startsWith('live_picsum_')),
+            ...rawPhotos.filter((p) => !p.id.startsWith('live_picsum_')),
+          ]
+        : rawPhotos
+    const photos = rankPhotosByMood(orderedPhotos, prefs.wallpaperMood)
+    if (photos[0]?.imageUrl) firstPhotoUrl = photos[0].imageUrl
+    const fetchedAt = stamp()
+    const ok = photos.length > 0
+    options?.onDomainReady?.({
+      domain: 'photos',
+      fetchedAt,
+      dateKey,
+      items: photos,
+      sources: photoSources,
+      ok,
+    })
+    return { photos, photoSources, fetchedAt: ok ? fetchedAt : null }
+  })()
+
+  // 2. 阅读域独立拉取与结算
+  const articlesTask = (async () => {
+    const [toodayRes, ifanrRes, sspaiRes, hitokotoRes] = await Promise.allSettled([
+      enabledSources.has('toodaylab') && !isSourceDisabled('toodaylab')
+        ? httpGetText('https://www.toodaylab.com/feed', {
+            timeoutMs: 6500,
+            retries: 1,
+            signal,
+            fetchImpl,
+          })
+        : Promise.resolve(''),
+      enabledSources.has('ifanr') && !isSourceDisabled('ifanr')
+        ? httpGetText('https://www.ifanr.com/feed', {
+            timeoutMs: 6500,
+            retries: 1,
+            signal,
+            fetchImpl,
+          })
+        : Promise.resolve(''),
+      enabledSources.has('sspai') && !isSourceDisabled('sspai')
+        ? httpGetText('https://sspai.com/feed', {
+            timeoutMs: 6500,
+            retries: 1,
+            signal,
+            fetchImpl,
+          })
+        : Promise.resolve(''),
+      enabledSources.has('hitokoto') && !isSourceDisabled('hitokoto')
+        ? Promise.allSettled([
+            httpGetJson('https://v1.hitokoto.cn/?c=i&encode=json', {
+              timeoutMs: 5000,
+              signal,
+              fetchImpl,
+            }),
+            httpGetJson('https://v1.hitokoto.cn/?c=d&encode=json', {
+              timeoutMs: 5000,
+              signal,
+              fetchImpl,
+            }),
+            httpGetJson('https://v1.hitokoto.cn/?c=k&encode=json', {
+              timeoutMs: 5000,
+              signal,
+              fetchImpl,
+            }),
+          ])
+        : Promise.resolve<PromiseSettledResult<unknown>[]>([]),
+    ])
+
+    const articleSources: string[] = []
+    const articleBuckets: CatalogArticle[][] = []
+    if (enabledSources.has('toodaylab') && !isSourceDisabled('toodaylab') && toodayRes.status === 'fulfilled' && toodayRes.value) {
+      const list = normalizeRssArticles(
+        toodayRes.value,
+        'toodaylab',
+        '理想生活实验室',
+        dateKey,
+        6,
+      )
+      if (list.length) {
+        articleBuckets.push(list)
+        articleSources.push('理想生活实验室')
+      }
+    }
+    if (enabledSources.has('ifanr') && !isSourceDisabled('ifanr') && ifanrRes.status === 'fulfilled' && ifanrRes.value) {
+      const list = normalizeRssArticles(
+        ifanrRes.value,
+        'ifanr',
+        '爱范儿',
+        dateKey,
+        6,
+      )
+      if (list.length) {
+        articleBuckets.push(list)
+        articleSources.push('爱范儿')
+      }
+    }
+    if (enabledSources.has('sspai') && !isSourceDisabled('sspai') && sspaiRes.status === 'fulfilled' && sspaiRes.value) {
+      const list = normalizeRssArticles(
+        sspaiRes.value,
+        'sspai',
+        '少数派',
+        dateKey,
+        6,
+      )
+      if (list.length) {
+        articleBuckets.push(list)
+        articleSources.push('少数派')
+      }
+    }
+    if (enabledSources.has('hitokoto') && !isSourceDisabled('hitokoto') && hitokotoRes.status === 'fulfilled' && hitokotoRes.value.length) {
+      const hitokotoValues = hitokotoRes.value
+        .filter((r): r is PromiseFulfilledResult<unknown> => r.status === 'fulfilled')
+        .map((r) => r.value)
+      const essay = normalizeHitokotoEssay(hitokotoValues, dateKey)
+      if (essay) {
+        // 若图片域已先行结算则顺手附带当日摄影配图，绝不反向等待图片域
+        if (firstPhotoUrl) essay.imageUrl = firstPhotoUrl
+        articleBuckets.push([essay])
+        articleSources.push('一言')
+      }
+    }
+    // 轮询交错合并多源文章，使封面期次与阅读首屏同时呈现设计、科技、生活与诗词短笺
+    const articles: CatalogArticle[] = []
+    const maxBucket = Math.max(0, ...articleBuckets.map((b) => b.length))
+    for (let i = 0; i < maxBucket; i++) {
+      for (const bucket of articleBuckets) {
+        if (bucket[i]) articles.push(bucket[i])
+      }
+    }
+    const fetchedAt = stamp()
+    const ok = articles.length > 0
+    options?.onDomainReady?.({
+      domain: 'articles',
+      fetchedAt,
+      dateKey,
+      items: articles,
+      sources: articleSources,
+      ok,
+    })
+    return { articles, articleSources, fetchedAt: ok ? fetchedAt : null }
+  })()
+
+  // 3. 音乐域独立拉取与结算
+  const tracksTask = (async () => {
+    const [audiusVibeRes, audiusTrendingRes] = isSourceDisabled('audius')
+      ? ([
+          { status: 'fulfilled', value: null } as PromiseFulfilledResult<null>,
+          { status: 'fulfilled', value: null } as PromiseFulfilledResult<null>,
+        ] as const)
+      : await Promise.allSettled([
+          httpGetJson(
+            `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(prefs.musicVibe)}&app_name=${AUDIUS_APP_NAME}`,
+            { timeoutMs: 7500, retries: 1, signal, fetchImpl },
+          ),
+          httpGetJson(
+            `https://api.audius.co/v1/tracks/trending?time=week&limit=16&app_name=${AUDIUS_APP_NAME}`,
+            { timeoutMs: 7500, retries: 1, signal, fetchImpl },
+          ),
         ])
-      : Promise.resolve<PromiseSettledResult<unknown>[]>([]),
-    httpGetJson(
-      `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(prefs.musicVibe)}&app_name=${AUDIUS_APP_NAME}`,
-      { timeoutMs: 7500, retries: 1 },
-    ),
-    httpGetJson(
-      `https://api.audius.co/v1/tracks/trending?time=week&limit=16&app_name=${AUDIUS_APP_NAME}`,
-      { timeoutMs: 7500, retries: 1 },
-    ),
+
+    const trackSources: string[] = []
+    const trackMap = new Map<string, LiveTrack>()
+    if (!isSourceDisabled('audius') && audiusVibeRes.status === 'fulfilled' && audiusVibeRes.value) {
+      for (const t of normalizeAudiusTracks(audiusVibeRes.value, 8)) {
+        trackMap.set(t.id, t)
+      }
+    }
+    if (!isSourceDisabled('audius') && audiusTrendingRes.status === 'fulfilled' && audiusTrendingRes.value) {
+      for (const t of normalizeAudiusTracks(audiusTrendingRes.value, 10)) {
+        if (!trackMap.has(t.id)) trackMap.set(t.id, t)
+      }
+    }
+    const tracks = Array.from(trackMap.values()).slice(0, 12)
+    if (tracks.length) trackSources.push('Audius 开放音乐')
+    const fetchedAt = stamp()
+    const ok = tracks.length > 0
+    options?.onDomainReady?.({
+      domain: 'tracks',
+      fetchedAt,
+      dateKey,
+      items: tracks,
+      sources: trackSources,
+      ok,
+    })
+    return { tracks, trackSources, fetchedAt: ok ? fetchedAt : null }
+  })()
+
+  const [photoResult, articleResult, trackResult] = await Promise.all([
+    photosTask,
+    articlesTask,
+    tracksTask,
   ])
 
-  const photoSources: string[] = []
-  const rawPhotos: CatalogPhoto[] = []
-  if (bingRes.status === 'fulfilled') {
-    const bing = normalizeBingPhotos(bingRes.value, dateKey)
-    if (bing.length) {
-      rawPhotos.push(...bing)
-      photoSources.push('Bing 每日一图')
-    }
+  const domainFetchedAt: DomainFetchedAt = {
+    photos: photoResult.fetchedAt,
+    articles: articleResult.fetchedAt,
+    tracks: trackResult.fetchedAt,
   }
-  if (picsumRes.status === 'fulfilled') {
-    const picsum = normalizePicsumPhotos(picsumRes.value, dateKey)
-    if (picsum.length) {
-      rawPhotos.push(...picsum)
-      photoSources.push('Picsum · Unsplash')
-    }
-  }
-  // 若用户执行了「换一批」(offset > 0)，将新拉取的 Picsum 摄影置于 Bing 之前提升新鲜感
-  const orderedPhotos =
-    offset > 0
-      ? [
-          ...rawPhotos.filter((p) => p.id.startsWith('live_picsum_')),
-          ...rawPhotos.filter((p) => !p.id.startsWith('live_picsum_')),
-        ]
-      : rawPhotos
-  const photos = rankPhotosByMood(orderedPhotos, prefs.wallpaperMood)
-
-  const articleSources: string[] = []
-  const articleBuckets: CatalogArticle[][] = []
-  if (enabledSources.has('toodaylab') && toodayRes.status === 'fulfilled' && toodayRes.value) {
-    const list = normalizeRssArticles(
-      toodayRes.value,
-      'toodaylab',
-      '理想生活实验室',
-      dateKey,
-      6,
-    )
-    if (list.length) {
-      articleBuckets.push(list)
-      articleSources.push('理想生活实验室')
-    }
-  }
-  if (enabledSources.has('ifanr') && ifanrRes.status === 'fulfilled' && ifanrRes.value) {
-    const list = normalizeRssArticles(
-      ifanrRes.value,
-      'ifanr',
-      '爱范儿',
-      dateKey,
-      6,
-    )
-    if (list.length) {
-      articleBuckets.push(list)
-      articleSources.push('爱范儿')
-    }
-  }
-  if (enabledSources.has('sspai') && sspaiRes.status === 'fulfilled' && sspaiRes.value) {
-    const list = normalizeRssArticles(
-      sspaiRes.value,
-      'sspai',
-      '少数派',
-      dateKey,
-      6,
-    )
-    if (list.length) {
-      articleBuckets.push(list)
-      articleSources.push('少数派')
-    }
-  }
-  if (enabledSources.has('hitokoto') && hitokotoRes.status === 'fulfilled' && hitokotoRes.value.length) {
-    const hitokotoValues = hitokotoRes.value
-      .filter((r): r is PromiseFulfilledResult<unknown> => r.status === 'fulfilled')
-      .map((r) => r.value)
-    const essay = normalizeHitokotoEssay(hitokotoValues, dateKey)
-    if (essay) {
-      // 若已有壁纸则给今日短笺配一张当日摄影图
-      if (photos[0]?.imageUrl) essay.imageUrl = photos[0].imageUrl
-      articleBuckets.push([essay])
-      articleSources.push('一言')
-    }
-  }
-  // 轮询交错合并多源文章，使封面期次与阅读首屏同时呈现设计、科技、生活与诗词短笺
-  const articles: CatalogArticle[] = []
-  const maxBucket = Math.max(0, ...articleBuckets.map((b) => b.length))
-  for (let i = 0; i < maxBucket; i++) {
-    for (const bucket of articleBuckets) {
-      if (bucket[i]) articles.push(bucket[i])
-    }
-  }
-
-  const trackSources: string[] = []
-  const trackMap = new Map<string, LiveTrack>()
-  if (audiusVibeRes.status === 'fulfilled') {
-    for (const t of normalizeAudiusTracks(audiusVibeRes.value, 8)) {
-      trackMap.set(t.id, t)
-    }
-  }
-  if (audiusTrendingRes.status === 'fulfilled') {
-    for (const t of normalizeAudiusTracks(audiusTrendingRes.value, 10)) {
-      if (!trackMap.has(t.id)) trackMap.set(t.id, t)
-    }
-  }
-  const tracks = Array.from(trackMap.values()).slice(0, 12)
-  if (tracks.length) trackSources.push('Audius 开放音乐')
+  const latestFetchedAt = Math.max(
+    startNow,
+    domainFetchedAt.photos ?? 0,
+    domainFetchedAt.articles ?? 0,
+    domainFetchedAt.tracks ?? 0,
+  )
 
   return {
-    fetchedAt: now,
+    fetchedAt: latestFetchedAt,
     dateKey,
-    photos,
-    articles,
-    tracks,
+    domainFetchedAt,
+    photos: photoResult.photos,
+    articles: articleResult.articles,
+    tracks: trackResult.tracks,
     sources: {
-      photos: photoSources,
-      articles: articleSources,
-      tracks: trackSources,
+      photos: photoResult.photoSources,
+      articles: articleResult.articleSources,
+      tracks: trackResult.trackSources,
     },
   }
 }

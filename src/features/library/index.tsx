@@ -3,6 +3,7 @@
  *
  * 拆分架构：
  * - Library（本文件）：顶部「我的收藏」画册轮播、分类真实计数与最近浏览/最近收听原生双页分页；
+ *   矮屏/横屏（height < 560）或大字号（fontScale >= 1.5）时自动折叠头部为紧凑单行，保障足迹列表可读与滚动可达（PV02）；
  * - Settings.tsx：外观主题、实时内容刷新、本机内容偏好、Android 检查更新与支持入口；
  * - Favorites.tsx：分组收藏检索与撤销移除；
  * - Storage.tsx：存储管理（Storage）与隐私说明（Privacy）；
@@ -11,8 +12,9 @@
 import { useState } from 'react'
 import { Text, View } from 'react-native'
 import { router } from 'expo-router'
+import { art, photos as samplePhotos } from '@/data/catalog'
 import { restore, useLibrary, type Kind } from '@/data/library'
-import { articleCoverSource, photoSource, useLivePhotos } from '@/data/live'
+import { articleCoverSource, photoSource } from '@/data/live'
 import { trackCoverSource } from '@/data/localTracks'
 import { useRecents } from '@/data/visits'
 import {
@@ -43,10 +45,16 @@ export { Favorites } from './Favorites'
 export { Settings } from './Settings'
 export { Privacy, Storage } from './Storage'
 
+/** 视口矮屏/横屏或大字号时折叠「我的」顶部画册与统计行，避免挤压下方足迹列表（PV02）。 */
+const COMPACT_HEIGHT_LIMIT = 560
+const COMPACT_FONT_SCALE = 1.5
+
 /** 收藏册展示真实数量，足迹按本机最近操作排序；最近浏览与最近收听支持真实原生水平分页切换。 */
 export function Library() {
   const { colors, styles: s } = useTheme()
-  const { usable: width } = usePane()
+  const { usable: width, height, fontScale } = usePane()
+  const compactHeader =
+    height < COMPACT_HEIGHT_LIMIT || fontScale >= COMPACT_FONT_SCALE
   const visibleCatalog = useVisibleCatalog()
   const { favorites, failed } = useLibrary()
   const [index, set] = useState(0)
@@ -69,7 +77,6 @@ export function Library() {
   })
   const visitOpen = useOpenEntry(visitItems)
   const recentOpen = useOpenEntry(recentItems)
-  const allPhotos = useLivePhotos(true)
   const counts = libraryKinds.map(
     (k) => favorites.filter((e) => e.kind === k).length,
   )
@@ -120,16 +127,15 @@ export function Library() {
       }
     }
     if (picked.length === 0) {
+      // 空收藏兜底强制使用内置静态本地资源（dune / art[1]），杜绝旋转或弱网加载时封面发黑（PV02）
       const fallbackPhoto =
-        allPhotos.find((t) => t.id === 'dune') ?? allPhotos[0]
-      if (fallbackPhoto) {
-        picked.push({
-          key: `fallback:${fallbackPhoto.id}`,
-          title: fallbackPhoto.title,
-          badge: copy.collection,
-          src: photoSource(fallbackPhoto),
-        })
-      }
+        samplePhotos.find((t) => t.id === 'dune') ?? samplePhotos[0]
+      picked.push({
+        key: `fallback:${fallbackPhoto?.id ?? 'dune'}`,
+        title: fallbackPhoto?.title ?? copy.collection,
+        badge: copy.collection,
+        src: art[fallbackPhoto ? fallbackPhoto.pic % art.length : 1],
+      })
     }
     return picked
   })()
@@ -138,6 +144,68 @@ export function Library() {
     { items: visitItems, opener: visitOpen, tabIndex: 0 },
     { items: recentItems, opener: recentOpen, tabIndex: 1 },
   ] as const
+
+  // 矮屏固定分段入口即可，收藏和重试随列表滚走，避免迷你条挡住末行。
+  const collectionHeader = (
+    <View style={{ gap: compactHeader ? 6 : 12 }}>
+      <FavoriteCarousel
+        slides={carouselSlides}
+        countLabel={copy.count(favorites.length)}
+        titleLabel={copy.collection}
+        compact={compactHeader}
+        onOpen={() => router.push('/library/favorites')}
+      />
+      <View style={s.row}>
+        {libraryKinds.map((kind, i) => (
+          <Tap
+            key={kind}
+            label={copy.groups[i + 1] + ' ' + counts[i]}
+            onPress={() =>
+              router.push({
+                pathname: '/library/favorites',
+                params: { kind },
+              })
+            }
+            style={{
+              flex: 1,
+              minHeight: compactHeader ? 48 : 50,
+              flexDirection: compactHeader && fontScale < COMPACT_FONT_SCALE ? 'row' : 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: compactHeader ? 5 : 2,
+            }}
+          >
+            {i > 0 && (
+              <View
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  height: compactHeader ? 18 : 24,
+                  width: 1,
+                  backgroundColor: colors.line,
+                }}
+              />
+            )}
+            <Text
+              style={[
+                s.label,
+                { fontSize: compactHeader ? 16 : 21 },
+              ]}
+            >
+              {counts[i]}
+            </Text>
+            <Text style={s.caption}>{copy.groups[i + 1]}</Text>
+          </Tap>
+        ))}
+      </View>
+      {failed && (
+        <Card style={{ padding: 14, gap: 10 }}>
+          <Text style={s.body}>{w.dbError}</Text>
+          <Button label={w.retry} onPress={restore} />
+        </Card>
+      )}
+    </View>
+  )
 
   const pages = tabConfigs.map(({ items, opener, tabIndex }) => (
     <FeedList
@@ -191,6 +259,7 @@ export function Library() {
         </View>
       )}
     >
+      {compactHeader && collectionHeader}
       {!items.length ? (
         <Empty
           title={copy.empty[tabIndex]}
@@ -214,7 +283,7 @@ export function Library() {
         action={
           <Tap
             label={copy.settings}
-            style={[s.row, { minHeight: 44, gap: 7, paddingHorizontal: 6 }]}
+            style={[s.row, { minHeight: 48, gap: 7, paddingHorizontal: 6 }]}
             onPress={() => router.push('/library/settings')}
           >
             <Filter size={19} color={colors.ink} />
@@ -225,60 +294,14 @@ export function Library() {
       <View
         style={{
           paddingHorizontal: pageGutter(width),
-          paddingTop: 10,
-          gap: 12,
+          paddingTop: compactHeader ? 4 : 10,
+          gap: compactHeader ? 6 : 12,
           maxWidth: 780,
           width: '100%',
           alignSelf: 'center',
         }}
       >
-        <FavoriteCarousel
-          slides={carouselSlides}
-          countLabel={copy.count(favorites.length)}
-          titleLabel={copy.collection}
-          onOpen={() => router.push('/library/favorites')}
-        />
-        <View style={s.row}>
-          {libraryKinds.map((kind, i) => (
-            <Tap
-              key={kind}
-              label={copy.groups[i + 1] + ' ' + counts[i]}
-              onPress={() =>
-                router.push({
-                  pathname: '/library/favorites',
-                  params: { kind },
-                })
-              }
-              style={{
-                flex: 1,
-                minHeight: 50,
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 2,
-              }}
-            >
-              {i > 0 && (
-                <View
-                  style={{
-                    position: 'absolute',
-                    left: 0,
-                    height: 24,
-                    width: 1,
-                    backgroundColor: colors.line,
-                  }}
-                />
-              )}
-              <Text style={[s.label, { fontSize: 21 }]}>{counts[i]}</Text>
-              <Text style={s.caption}>{copy.groups[i + 1]}</Text>
-            </Tap>
-          ))}
-        </View>
-        {failed && (
-          <Card style={{ padding: 14, gap: 10 }}>
-            <Text style={s.body}>{w.dbError}</Text>
-            <Button label={w.retry} onPress={restore} />
-          </Card>
-        )}
+        {!compactHeader && collectionHeader}
         <Segments
           items={copy.history}
           active={index}

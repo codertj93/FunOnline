@@ -130,3 +130,51 @@ test('T03 T12 · only saving pictures is required, never photo selection or reco
     )
   }
 })
+
+test('T11 · Android 字号改变保留当前 Activity 与既有配置', async () => {
+  const { default: plugin } = await import('../plugins/withAndroidToolchain.js')
+  const updated = plugin.retainFontScale('keyboard|uiMode|orientation')
+  assert.equal(updated, 'keyboard|uiMode|orientation|fontScale')
+  assert.equal(plugin.retainFontScale(updated), updated)
+})
+
+test('T11 · Android 导航栏使用透明底且关闭系统自动对比衬底，重复生成不累积条目', async () => {
+  const { default: plugin } = await import('../plugins/withAndroidToolchain.js')
+  const xml = { resources: { style: [{ $: { name: 'AppTheme' }, item: [] }] } }
+  const result = plugin.navigationTheme(plugin.navigationTheme(xml))
+  for (const [name, expected] of [
+    ['android:enforceNavigationBarContrast', 'false'],
+    ['android:navigationBarColor', '@android:color/transparent'],
+    ['android:windowDrawsSystemBarBackgrounds', 'true'],
+  ]) {
+    const items = result.resources.style[0].item.filter(item => item.$.name === name)
+    assert.deepEqual(items.map(item => item._), [expected])
+  }
+})
+
+test('T11 · Android 启动主题同步透明导航栏，冷启不闪出浅色衬底', async () => {
+  const { default: plugin } = await import('../plugins/withAndroidSystemBars.js')
+  const xml = {
+    resources: {
+      style: [{ $: { name: 'AppTheme' }, item: [] }, { $: { name: 'Theme.App.SplashScreen', parent: 'Theme.SplashScreen' }, item: [] }],
+    },
+  }
+  const result = plugin.splashTheme(plugin.splashTheme(xml))
+  const splash = result.resources.style.find(style => style.$?.name === 'Theme.App.SplashScreen')
+  for (const [name, expected] of [
+    ['android:enforceNavigationBarContrast', 'false'],
+    ['android:navigationBarColor', '@android:color/transparent'],
+    ['android:windowDrawsSystemBarBackgrounds', 'true'],
+  ]) {
+    const items = splash.item.filter(item => item.$.name === name)
+    assert.deepEqual(items.map(item => item._), [expected])
+  }
+  assert.throws(
+    () => plugin.assertSplashStyle({ resources: { style: [{ $: { name: 'AppTheme' }, item: [] }] } }),
+    /未找到 Theme\.App\.SplashScreen/,
+  )
+  assert.throws(
+    () => plugin.assertSplashStyle({ resources: { style: [{ $: { name: 'Theme.App.SplashScreen' }, item: [] }] } }),
+    /parent 应为 Theme\.SplashScreen/,
+  )
+})

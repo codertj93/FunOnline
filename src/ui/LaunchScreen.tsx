@@ -6,16 +6,16 @@
  *    以及居中黑胶画套徽章，采用 RN 原生 Image（fadeDuration=0）并等待 onLoad 就绪后再触发
  *    SplashScreen.hideAsync()，彻底消除原生启动页切换至首屏时的闪白或徽章空帧；
  * 2. 以克制的画报版式呈现顶部刊号/日期细线、中轴宋体字标与朱砂印章「刊」及底部「一图 · 一文 · 一曲」落款；
- * 3. 全部动效通过 Reanimated 4 在 UI 线程完成（尊重系统「减少动态效果」），淡出阶段立即可穿透交互并在结束后彻底卸载。
+ * 3. 全部动效通过 Reanimated 4 在 UI 线程完成（尊重系统「减少动态效果」），淡出结束由 JS 定时器兜底卸载，
+ *    确保首屏的页面明暗（导航栏/状态栏图标与系统栏衬色）在淡出后立即切换。
  */
+import { useMotionRestriction } from './motionPreference'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Platform, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, {
   Easing,
-  runOnJS,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated'
@@ -42,7 +42,7 @@ export function LaunchScreen({
 }) {
   const { isDark } = useTheme()
   const insets = useSafeAreaInsets()
-  const reduced = useReducedMotion()
+  const reduced = useMotionRestriction()
   const [ready, setReady] = useState(false)
   const [fadingOut, setFadingOut] = useState(false)
   const notified = useRef(false)
@@ -79,34 +79,27 @@ export function LaunchScreen({
 
     const holdMs = reduced ? 320 : 880
     const fadeMs = reduced ? 200 : 380
+    let finishTimer: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(() => {
       setFadingOut(true)
+      // 淡出结束由 JS 定时器负责卸载帷幕，避免动画完成回调在部分发布包环境下未触发，
+      // 导致 showLaunch 一直为 true 并使深色页面的系统栏图标与遮盖层状态错位。
       curtainOpacity.set(
-        withTiming(
-          0,
-          { duration: fadeMs, easing: Easing.out(Easing.quad) },
-          (done) => {
-            if (done) runOnJS(onFinished)()
-          },
-        ),
+        withTiming(0, { duration: fadeMs, easing: Easing.out(Easing.quad) }),
       )
       if (!reduced) {
         curtainScale.set(
           withTiming(1.028, { duration: fadeMs, easing: easeOut }),
         )
       }
+      finishTimer = setTimeout(onFinished, fadeMs + 32)
     }, holdMs)
 
-    return () => clearTimeout(timer)
-  }, [
-    ready,
-    copyOffset,
-    copyOpacity,
-    curtainOpacity,
-    curtainScale,
-    onFinished,
-    reduced,
-  ])
+    return () => {
+      clearTimeout(timer)
+      if (finishTimer !== undefined) clearTimeout(finishTimer)
+    }
+  }, [ready, copyOffset, copyOpacity, curtainOpacity, curtainScale, onFinished, reduced])
 
   const curtainStyle = useAnimatedStyle(() => ({
     opacity: curtainOpacity.get(),
@@ -124,10 +117,11 @@ export function LaunchScreen({
 
   const canvasBg = isDark ? '#121317' : '#F7F3E7'
   const ink = isDark ? '#F3EEE4' : '#1E1B18'
-  const muted = isDark ? '#9B9488' : '#7D7469'
+  // 提升启动副字与印章静态对比度至 ≥ 4.5:1（PV09）
+  const muted = isDark ? '#B0A99D' : '#635C52'
   const rule = isDark ? 'rgba(243, 238, 228, 0.10)' : 'rgba(30, 27, 24, 0.10)'
-  const sealBg = isDark ? '#D4542E' : '#C23B17'
-  const sealInk = '#FAF6EE'
+  const sealBg = isDark ? '#B8341A' : '#A93212'
+  const sealInk = '#FFFFFF'
   const serif = Platform.select({ ios: 'Songti SC', android: 'serif' })
 
   return (
@@ -142,7 +136,8 @@ export function LaunchScreen({
           zIndex: 999,
           paddingTop: insets.top + 18,
           paddingBottom: Math.max(insets.bottom + 24, 34),
-          paddingHorizontal: 28,
+          paddingLeft: insets.left + 28,
+          paddingRight: insets.right + 28,
           justifyContent: 'space-between',
         },
         curtainStyle,

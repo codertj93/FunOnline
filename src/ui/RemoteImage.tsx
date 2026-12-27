@@ -4,22 +4,27 @@
  * 将全应用原本分散在 5 处组件中的网络图生命周期状态机统一收口为单一原语：
  * - 加载中（loading）：仅展示纯骨架扫光（SkeletonBlock），绝不混入兜底占位图；
  * - 加载完成（loaded）：平滑淡入真实图片并立即卸载骨架层（零空闲 GPU 消耗）；
- * - 加载失败（error）：停光并呈现静态语义兜底占位图（MediaPlaceholder）；
+ * - 加载失败（error）：停光并呈现静态语义兜底占位图（MediaPlaceholder），弱网下支持有界原地重试（最多 3 次 · PV13）；
  * - 本地资源（number / file://）：禁用过渡淡入避免旋转黑胶或滑动切页闪烁。
  */
 import { useState } from 'react'
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
+import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
 import {
   Image,
   type ImageContentFit,
   type ImageContentPosition,
   type ImageStyle,
 } from 'expo-image'
+import { Retry } from './icons'
 import { MediaPlaceholder, type MediaPlaceholderKind } from './Placeholder'
 import { SkeletonBlock } from './Skeleton'
+import { w } from './words'
 
 /** 支持内置静态资源 ID 或本机/远端 URI 地址。 */
 export type MediaSource = number | { uri: string }
+
+/** 单张远端图片最大原地重试次数，防止弱网反复刷请求（PV13）。 */
+const MAX_IMAGE_RETRIES = 3
 
 export type RemoteImageProps = {
   src: MediaSource
@@ -40,13 +45,21 @@ export type RemoteImageProps = {
   compact?: boolean
   /** 缩略图胶片等极小视图可关闭加载骨架，仅在失败时展示兜底图 */
   showSkeleton?: boolean
+  /** 远端加载失败时是否允许原地轻触重试（默认仅在非紧凑、非唱片远端图开启 · PV13） */
+  retryable?: boolean
   accessible?: boolean
   accessibilityLabel?: string
   style?: StyleProp<ViewStyle>
   imageStyle?: StyleProp<ImageStyle>
 }
 
-export function RemoteImage({
+/** 换源时隔离旧原生回调，避免迟到的失败覆盖新图，重试不改变磁盘缓存地址。 */
+export function RemoteImage(props: RemoteImageProps) {
+  const { src } = props
+  return <ImageRequest key={typeof src === 'number' ? src : src.uri} {...props} />
+}
+
+function ImageRequest({
   src,
   kind = 'photo',
   priority = 'normal',
@@ -57,6 +70,7 @@ export function RemoteImage({
   dark,
   compact = false,
   showSkeleton = true,
+  retryable,
   accessible = false,
   accessibilityLabel,
   style,
@@ -68,19 +82,34 @@ export function RemoteImage({
   const source = isUri ? src.uri : src
   const sourceKey = recyclingKey ?? String(source)
 
-  const [loadState, setLoadState] = useState<{
-    key: string
-    status: 'loaded' | 'error'
-  } | null>(null)
+  const [request, setRequest] = useState<{
+    attempt: number
+    status: 'loading' | 'loaded' | 'error'
+  }>({ attempt: 0, status: isRemoteHttps ? 'loading' : 'loaded' })
+  const { attempt: effectiveAttempt, status: currentStatus } = request
+  const effectiveTransition = transition ?? (isRemoteHttps ? 240 : 0)
+  const canRetryNow =
+    (retryable ?? (!compact && kind !== 'music')) && isRemoteHttps && effectiveAttempt < MAX_IMAGE_RETRIES
 
-  const currentStatus = !isRemoteHttps
-    ? 'loaded'
-    : loadState?.key === sourceKey
-      ? loadState.status
-      : 'loading'
+  // 只测量失败层。小图不应出现裁切的按钮，或抢走整行原本的点击。
+  const [fitsRetry, setFitsRetry] = useState(false)
 
-  const effectiveTransition =
-    transition !== undefined ? transition : isLocalFile ? 0 : 240
+  function triggerRetry() {
+    if (!canRetryNow) return
+    setRequest(previous => previous.status === 'error' && previous.attempt === effectiveAttempt
+      ? { attempt: effectiveAttempt + 1, status: 'loading' }
+      : previous)
+  }
+
+  function finish(status: 'loaded' | 'error') {
+    setRequest(previous => previous.attempt === effectiveAttempt && previous.status === 'loading'
+      ? { attempt: effectiveAttempt, status }
+      : previous)
+  }
+
+  if (isUri && !isLocalFile && !isRemoteHttps) {
+    return <View style={[styles.root, style]}><MediaPlaceholder kind={kind} dark={dark} compact={compact} /></View>
+  }
 
   return (
     <View style={[styles.root, style]}>
@@ -101,8 +130,9 @@ export function RemoteImage({
         />
       ) : null}
       <Image
+        key={`${sourceKey}#${effectiveAttempt}`}
         source={source}
-        recyclingKey={sourceKey}
+        recyclingKey={`${sourceKey}#${effectiveAttempt}`}
         priority={priority}
         contentPosition={contentPosition}
         cachePolicy={isUri ? 'memory-disk' : 'memory'}
@@ -110,14 +140,39 @@ export function RemoteImage({
         accessible={accessible}
         accessibilityLabel={accessibilityLabel}
         contentFit={contentFit}
-        onLoad={() => {
-          if (isRemoteHttps) setLoadState({ key: sourceKey, status: 'loaded' })
-        }}
-        onError={() => {
-          if (isRemoteHttps) setLoadState({ key: sourceKey, status: 'error' })
-        }}
+        onLoad={isRemoteHttps ? () => finish('loaded') : undefined}
+        onError={isRemoteHttps ? () => finish('error') : undefined}
         style={[StyleSheet.absoluteFill, imageStyle]}
       />
+      {currentStatus === 'error' && canRetryNow ? (
+        <View
+          pointerEvents="box-none"
+          onLayout={({ nativeEvent: { layout } }) =>
+            setFitsRetry(layout.width >= 112 && layout.height >= 52)
+          }
+          style={styles.retryOverlay}
+        >
+          {fitsRetry ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={w.imageRetry}
+              onPress={triggerRetry}
+              style={[
+                styles.retryPill,
+                { backgroundColor: dark ? '#14181E' : '#FCFAF5' },
+              ]}
+            >
+              <Retry size={15} color={dark ? '#F3EFE8' : '#201F1B'} />
+              <Text
+                maxFontSizeMultiplier={1.5}
+                style={{ fontSize: 12, fontWeight: '600', color: dark ? '#F3EFE8' : '#201F1B' }}
+              >
+                {w.retry}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   )
 }
@@ -125,5 +180,19 @@ export function RemoteImage({
 const styles = StyleSheet.create({
   root: {
     overflow: 'hidden',
+  },
+  retryOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
   },
 })

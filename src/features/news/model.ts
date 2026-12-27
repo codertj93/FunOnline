@@ -53,27 +53,87 @@ export function readingList<
   return liveFirst.concat(ordered, Array.from(pool.values()))
 }
 
-/** 三种阅读纸张均随本机偏好恢复，不改变系统全局主题。 */
-export type ReaderTheme = 'white' | 'warm' | 'night'
+/**
+ * 阅读纸张偏好（PV01）：
+ * - 'auto'：默认跟随 App 浅/深外观（浅色 -> 素白，深色 -> 夜读）；
+ * - 'white' / 'warm' / 'night'：用户显式手动锁定纸色，始终优先于 App 深浅外观。
+ */
+export type ReaderTheme = 'auto' | 'white' | 'warm' | 'night'
+/** 实际渲染生效的三套高对比纸面主题。 */
+export type EffectivePaperTheme = 'white' | 'warm' | 'night'
+
+/** 解析阅读页、排版面板、收藏心形与伴读条的最终生效纸色（手动选择始终优先于 appDark）。 */
+export function resolveReaderTheme(
+  theme: ReaderTheme,
+  appDark: boolean,
+): EffectivePaperTheme {
+  if (theme === 'auto') return appDark ? 'night' : 'white'
+  return theme
+}
 
 /** 本地字号是动态字体缩放前的基准值。 */
 export function clampSize(size: number) {
   return Number.isFinite(size) ? Math.max(16, Math.min(24, Math.round(size))) : 18
 }
 
-/** 损坏的非必要偏好回落默认值，不能阻断主库启动。 */
-export function readPrefs(raw?: string): { theme: ReaderTheme; size: number } {
-  const defaults = { theme: 'white', size: 18 } as const
+export type ParsedReaderPrefs = {
+  theme: ReaderTheme
+  size: number
+  /** 标记是否从旧版 v1 的 white 平滑迁为 auto，供面板展示一次性迁移说明。 */
+  migratedFromLegacyWhite: boolean
+}
+
+/**
+ * 解析本机阅读偏好（兼容 version: 2 与旧版 version: 1）。
+ * - v1 的 white 原先在深色下表现等同自动跟随，按原有效表现平滑迁为 auto 并返回迁移标记；
+ * - v1 的 warm / night 视为明确手选，原样保留；
+ * - 损坏、越界或未知版本一律回落 { theme: 'auto', size: 18 }，不阻断主库启动。
+ */
+export function readPrefsWithMeta(raw?: string): ParsedReaderPrefs {
+  const defaults: ParsedReaderPrefs = {
+    theme: 'auto',
+    size: 18,
+    migratedFromLegacyWhite: false,
+  }
   if (!raw || raw.length > 256) return defaults
   try {
     const record: unknown = JSON.parse(raw)
-    if (!record || typeof record !== 'object' || !('version' in record) || record.version !== 1 ||
-      !('theme' in record) || !('size' in record)) return defaults
-    const { theme, size } = record
-    if ((theme === 'white' || theme === 'warm' || theme === 'night') &&
-      typeof size === 'number' && size === clampSize(size)) return { theme, size }
+    if (
+      !record ||
+      typeof record !== 'object' ||
+      !('version' in record) ||
+      !('theme' in record) ||
+      !('size' in record)
+    ) {
+      return defaults
+    }
+    const { version, theme, size } = record
+    if (typeof size !== 'number' || size !== clampSize(size)) return defaults
+    if (
+      version === 2 &&
+      (theme === 'auto' ||
+        theme === 'white' ||
+        theme === 'warm' ||
+        theme === 'night')
+    ) {
+      return { theme, size, migratedFromLegacyWhite: false }
+    }
+    if (version === 1) {
+      if (theme === 'white') {
+        return { theme: 'auto', size, migratedFromLegacyWhite: true }
+      }
+      if (theme === 'warm' || theme === 'night') {
+        return { theme, size, migratedFromLegacyWhite: false }
+      }
+    }
   } catch {
     return defaults
   }
   return defaults
+}
+
+/** 损坏的非必要偏好回落默认值，不能阻断主库启动。 */
+export function readPrefs(raw?: string): { theme: ReaderTheme; size: number } {
+  const { theme, size } = readPrefsWithMeta(raw)
+  return { theme, size }
 }

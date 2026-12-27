@@ -8,12 +8,12 @@
  * 3. 跟手位移采用渐近阻尼上限（±14pt），松手切换时仅做平滑归零与极轻柔淡入（无反向瞬移、
  *    无过冲弹簧震荡），确保分段切换干脆利落、零抖动。
  */
+import { useMotionRestriction } from './motionPreference'
 import { type ReactNode } from 'react'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, {
   Easing,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated'
@@ -46,7 +46,7 @@ export function SegmentSwipe({
   const { width } = usePane()
   const dx = useSharedValue(0)
   const opacity = useSharedValue(1)
-  const reduced = useReducedMotion()
+  const reduced = useMotionRestriction()
 
   const style = useAnimatedStyle(() => ({
     opacity: opacity.get(),

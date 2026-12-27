@@ -86,3 +86,83 @@ test('P1 · 收藏页独立提供撤销，按原条目恢复收藏顺序', () =>
   assert.match(page, /label=\{w.undo\}/)
   assert.match(page, /favorite\(removed, true\)/)
 })
+
+test('T11 · Android 手势条按页面实际底色切换，深色应用内的暖纸队列仍需深色图标', async () => {
+  const { darkNavigationSurface } = await import('../src/ui/navigationSurface.ts')
+  for (const appDark of [false, true]) {
+    for (const path of ['/', '/photo/tram', '/player']) {
+      assert.equal(darkNavigationSurface(path, appDark, 'white', {}), true)
+    }
+    for (const path of ['/library', '/news', '/music', '/library/settings']) {
+      assert.equal(darkNavigationSurface(path, appDark, 'night', {}), appDark)
+    }
+    for (const paper of ['white', 'warm', 'night']) {
+      for (const path of ['/story/tram', '/library/article/tram', '/news/article/tram', '/queue']) {
+        assert.equal(darkNavigationSurface(path, appDark, paper, { paper }), paper === 'night')
+      }
+    }
+    assert.equal(darkNavigationSurface('/queue', appDark, 'night', { dark: '0' }), false)
+    assert.equal(darkNavigationSurface('/queue', appDark, 'white', { dark: '1' }), true)
+    assert.equal(darkNavigationSurface('/queue', appDark, 'white', { paper: ['night'] }), appDark)
+  }
+})
+
+test('T11 · 启动帷幕由 JS 定时器兜底结束，Android 浮层复用主窗口而非原生 Dialog', () => {
+  const launch = read('src/ui/LaunchScreen.tsx')
+  assert.match(launch, /finishTimer = setTimeout\(onFinished/)
+  assert.doesNotMatch(launch, /scheduleOnRN\(onFinished\)/)
+  const root = read('src/app/_layout.tsx')
+  assert.match(root, /const statusStyle = darkSurface \? 'light' : 'dark'/)
+  const tools = read('src/features/news/ReaderTools.tsx')
+  assert.match(tools, /PanelOverlay/)
+  assert.doesNotMatch(tools, /<Modal\b/)
+  const article = read('src/features/news/Article.tsx')
+  assert.doesNotMatch(article, /<Modal\b/)
+  assert.doesNotMatch(article, /\bModal,/)
+  const overlay = read('src/ui/PanelOverlay.tsx')
+  assert.match(overlay, /BackHandler\.addEventListener/)
+  assert.match(overlay, /Platform\.OS === 'android'/)
+})
+
+test('T11 · /player 空队列深链回落夜间队列，与导航栏与状态栏明暗一致', async () => {
+  const { darkNavigationSurface, resolveQueuePaper } = await import('../src/ui/navigationSurface.ts')
+  const player = read('src/features/music/PlayerScreen.tsx')
+  assert.match(player, /if \(!t\) \{\s*return \(\s*<View style=\{\{ flex: 1, backgroundColor: '#121315' \}\}>\s*<Queue paperOverride="night" \/>/)
+  const queue = read('src/features/music/Queue.tsx')
+  assert.match(queue, /paperOverride\?: 'white' \| 'warm' \| 'night'/)
+  assert.match(queue, /resolveQueuePaper\(paperOverride \?\? paper, dark, isDark\)/)
+  for (const appDark of [false, true]) {
+    const surface = darkNavigationSurface('/player', appDark, 'white', {})
+    assert.equal(surface, true)
+    assert.equal(resolveQueuePaper('night', appDark ? 'light' : 'dark', appDark), 'night')
+  }
+  assert.match(queue, /Math\.min\(height - insets\.top - 8, Math\.max\(240, height \* 0\.86\)\)/)
+})
+
+test('T11 · PanelOverlay 经根节点 Portal 绘制并隐藏底层导航树焦点，无 Android 原生 Dialog', () => {
+  const overlay = read('src/ui/PanelOverlay.tsx')
+  assert.match(overlay, /export function PanelOverlayHost/)
+  assert.match(overlay, /useSyncExternalStore/)
+  assert.match(overlay, /importantForAccessibility="no-hide-descendants"|importantForAccessibility="yes"/)
+  assert.match(overlay, /accessibilityViewIsModal/)
+  assert.match(overlay, /PanelOverlayHost/)
+  const root = read('src/app/_layout.tsx')
+  assert.match(root, /import \{ PanelOverlayHost, usePanelOverlayOpen \} from '@\/ui\/PanelOverlay'/)
+  assert.match(root, /collapsable=\{false\}/)
+  assert.match(root, /Platform\.OS === 'android' && panelOpen \? 'no-hide-descendants' : 'auto'/)
+  assert.match(root, /<PanelOverlayHost \/>/)
+  const note = read('src/features/news/NoteEditor.tsx')
+  assert.match(note, /\} finally \{/)
+})
+
+test('T11 · Android 原生导航栏在 API 30+ 直接写 WindowInsetsController，覆盖全版本守卫', () => {
+  const native = read('modules/fun-window/android/src/main/java/app/funonline/window/FunWindowModule.kt')
+  assert.match(native, /setSystemBarsAppearance/)
+  assert.match(native, /window\.insetsController/)
+  assert.match(native, /WindowCompat\.setDecorFitsSystemWindows\(window, false\)/)
+  assert.match(native, /isNavigationBarContrastEnforced = false/)
+  assert.match(native, /VANILLA_ICE_CREAM/)
+  assert.match(native, /Build\.VERSION_CODES\.O && !darkSurface/)
+  assert.match(native, /onConfigurationChanged/)
+  assert.match(native, /onWindowFocusChanged/)
+})

@@ -4,6 +4,7 @@
  * 基于 react-native-reanimated 4 构建，所有持续动画与按压微物理均运行在 UI 线程，
  * 避免 JS 线程阻塞掉帧；全部动效均内置系统「减少动态效果（ReduceMotion）」降级策略。
  */
+import { useMotionRestriction } from './motionPreference'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Pressable,
@@ -21,7 +22,6 @@ import Animated, {
   cancelAnimation,
   interpolateColor,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withRepeat,
   withSpring,
@@ -63,7 +63,7 @@ export function EditorialLoader({
   const activeTrack =
     trackColor ??
     (isDark ? 'rgba(255, 153, 101, 0.22)' : 'rgba(172, 57, 23, 0.16)')
-  const reduced = useReducedMotion()
+  const reduced = useMotionRestriction()
   const rotation = useSharedValue(0)
   const pulse = useSharedValue(1)
 
@@ -79,6 +79,9 @@ export function EditorialLoader({
       )
       return () => cancelAnimation(pulse)
     }
+    // 从减少动态模式切回普通模式时显式恢复不透明度，避免停留在呼吸半透态（PV14）
+    cancelAnimation(pulse)
+    pulse.set(1)
     rotation.set(0)
     rotation.set(
       withRepeat(
@@ -456,7 +459,7 @@ export function SpinningDisc({
   children: ReactNode
   style?: StyleProp<ViewStyle>
 }) {
-  const reduced = useReducedMotion()
+  const reduced = useMotionRestriction()
   const angle = useSharedValue(0)
   const scale = useSharedValue(active ? 1 : 0.96)
 

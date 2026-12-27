@@ -1,15 +1,17 @@
 /**
  * 意见反馈页（P2 · 27 表单与 34 模拟回执）
  *
- * 关键规则：
- * - 正文 10–500 码点，联系邮箱选填；未提交草稿退出时弹出自定义底部确认弹框防止误丢；
+ * 关键规则（PV10）：
+ * - 正文 10–500 码点，联系邮箱选填；输入 1–9 字时实时给出剩余字数引导而不误报邮箱格式，
+ *   超长或非空邮箱格式错误分别在对应输入项下方独立提示；
+ * - 未提交草稿退出时弹出自定义底部确认弹框防止误丢；
  * - 第一期本地演示使用 mockSubmission 模拟提交与超时幂等重试（不发送或留存真实个人信息），
  *   同一草稿超时重试返回同一演示编号，修改正文/邮箱才重新分配操作键。
  */
 import { useEffect, useRef, useState } from 'react'
 import { TextInput, Text, View } from 'react-native'
 import { usePreventRemove } from 'expo-router'
-import { validFeedback } from '@/data/rules'
+import { validateFeedback } from '@/data/rules'
 import { mockSubmission } from '@/data/scenarios'
 import { Page, Head, Button, Card, Badge, useTheme } from '@/ui'
 import { Check } from '@/ui/icons'
@@ -64,7 +66,7 @@ export default function Feedback() {
   }
 
   function submit() {
-    if (pending.current !== null || sending || !validFeedback(body, email))
+    if (pending.current !== null || sending || !validateFeedback(body, email).ok)
       return
     setSending(true)
     setError('')
@@ -122,8 +124,11 @@ export default function Feedback() {
     )
   }
 
-  const ready = validFeedback(body, email)
-  const count = Array.from(body.trim()).length
+  const validation = validateFeedback(body, email)
+  const ready = validation.ok
+  const count = validation.length
+  const showRemaining = count > 0 && validation.bodyError === 'tooShort'
+  const showTooLong = validation.bodyError === 'tooLong'
 
   return (
     <Page>
@@ -141,7 +146,11 @@ export default function Feedback() {
               minHeight: 168,
               textAlignVertical: 'top',
               borderWidth: focusField === 'body' ? 1.5 : 1,
-              borderColor: focusField === 'body' ? c.green : c.line,
+              borderColor: showTooLong
+                ? c.red
+                : focusField === 'body'
+                  ? c.green
+                  : c.line,
             },
           ]}
           accessibilityLabel={w.message}
@@ -154,39 +163,51 @@ export default function Feedback() {
         />
         <View style={s.spread}>
           <Text style={s.caption}>{w.message}</Text>
-          <Text
-            style={[
-              s.caption,
-              (count > 500 || (count > 0 && count < 10)) && { color: c.red },
-            ]}
-          >
+          <Text style={[s.caption, showTooLong && { color: c.red }]}>
             {count} / 500
           </Text>
         </View>
+        {showRemaining ? (
+          <Text style={[s.note, { color: c.muted }]}>
+            {w.feedbackRemaining(validation.remaining)}
+          </Text>
+        ) : showTooLong ? (
+          <Text style={[s.note, { color: c.red }]}>
+            {w.feedbackTooLong(validation.overBy)}
+          </Text>
+        ) : null}
       </View>
-      <TextInput
-        editable={!sending}
-        style={[
-          s.input,
-          {
-            borderWidth: focusField === 'email' ? 1.5 : 1,
-            borderColor: focusField === 'email' ? c.green : c.line,
-          },
-        ]}
-        keyboardType="email-address"
-        autoCapitalize="none"
-        autoCorrect={false}
-        accessibilityLabel={w.mail}
-        placeholder={w.mail}
-        placeholderTextColor={c.muted}
-        value={email}
-        onFocus={() => setFocusField('email')}
-        onBlur={() => setFocusField(null)}
-        onChangeText={updateEmail}
-      />
-      {!!(body || email) && !ready ? (
-        <Text style={[s.note, { color: c.red }]}>{w.invalid}</Text>
-      ) : null}
+      <View style={{ gap: 8 }}>
+        <TextInput
+          editable={!sending}
+          style={[
+            s.input,
+            {
+              borderWidth: focusField === 'email' ? 1.5 : 1,
+              borderColor: validation.emailError
+                ? c.red
+                : focusField === 'email'
+                  ? c.green
+                  : c.line,
+            },
+          ]}
+          keyboardType="email-address"
+          autoCapitalize="none"
+          autoCorrect={false}
+          accessibilityLabel={w.mail}
+          placeholder={w.mail}
+          placeholderTextColor={c.muted}
+          value={email}
+          onFocus={() => setFocusField('email')}
+          onBlur={() => setFocusField(null)}
+          onChangeText={updateEmail}
+        />
+        {validation.emailError ? (
+          <Text style={[s.note, { color: c.red }]}>
+            {w.feedbackEmailInvalid}
+          </Text>
+        ) : null}
+      </View>
       {error ? (
         <Text
           accessibilityLiveRegion="polite"

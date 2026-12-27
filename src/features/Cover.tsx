@@ -251,11 +251,17 @@ export function Cover() {
           </Tap>
           <View style={{ maxWidth: 660, width: '100%', alignSelf: 'center' }}>
             <View style={s.row}>
-              <Text style={[styles.light, styles.no]}>
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.4}
+                style={[styles.light, styles.no]}
+              >
                 {slotLabel} · {copy.vol(pageIndex, order.length)}
               </Text>
               <Icon
                 color="white"
+                dark
+                surface
                 icon={ChevronLeft}
                 label={copy.previous}
                 onPress={() =>
@@ -266,6 +272,8 @@ export function Cover() {
               />
               <Icon
                 color="white"
+                dark
+                surface
                 icon={ChevronRight}
                 label={copy.next}
                 onPress={() => pager.goTo((pageIndex + 1) % curated.length)}
