@@ -8,7 +8,7 @@
 
 `v0.1.0` · `iOS / Android` · `Expo SDK 58` · `React Native 0.88.2` · `TypeScript Strict`
 
-[下载体验](#下载体验) · [应用预览](#应用预览) · [功能与设计](#功能与设计) · [开放数据与合规声明](#开放数据与合规声明) · [快速开始](#快速开始) · [开发脚本](#开发脚本) · [技术与结构](#技术与结构) · [测试与验收](#测试与验收) · [项目文档](#项目文档)
+[下载体验](#下载体验) · [应用预览](#应用预览) · [快速开始](#快速开始) · [测试与验收](#测试与验收) · [项目文档](#项目文档)
 
 </div>
 
@@ -21,9 +21,9 @@
 | :---: | :--- |
 | <img src="docs/screenshots/android-download-qr.png" width="150" height="150" alt="Android 预览版蒲公英下载二维码" /> | [蒲公英下载](https://www.pgyer.com/suishenhuabao) · **v0.1.0 Build 5** · 45.4 MB · 2026-12-27<br />`app.funonline.preview` · `arm64-v8a` · 独立运行，无需 Metro。iOS 请使用本地开发构建。 |
 
-当前分发 APK：`FunOnline-preview-20261227-1656-86fd8f6.apk` · `versionCode 5` · 47,598,766 字节 · SHA-256 `2295c8d728ed406f91719fd2982f0f003d3c44d14c90e26902360640007854ef`。
+Build 5 归档文件为 `FunOnline-preview-20261227-1656-86fd8f6.apk` · `versionCode 5` · 47,598,766 字节 · SHA-256 `2295c8d728ed406f91719fd2982f0f003d3c44d14c90e26902360640007854ef`。
 
-上表记录已分发的 Build 5，详见[本轮全范围优化与验证](docs/qa/19-全范围优化与验证.md)与[既有验收记录](docs/qa/18-足迹与阅读验收.md)。本轮包含 Android 全版本系统导航栏透明适配、页面明暗图标切换、调整字号保留页面、独立审查 minor/nit 修复与全面阅读/播放/缓存优化，已通过双端本地复测并分发至蒲公英。
+上表为 [Build 5 分发记录](docs/qa/19-全范围优化与验证.md)，当前源码与下载版本需在提交前分别核验。
 
 ## 应用预览
 
@@ -72,6 +72,10 @@ iPhone 17e · iOS 26.5 模拟器 · 2026-12-26
 
 ## 开放数据与合规声明
 
+<details>
+<summary>数据来源、许可与本机存储</summary>
+
+
 > [!IMPORTANT]
 > **非商业学习声明**：本项目仅面向个人学习、跨端工程实践与非商业展示，不用于任何商业盈利、广告变现、内容二次分发或上架商业应用商店。如任何版权方或内容提供方对本项目的公开接口调用或摘要展示存在异议，欢迎通过 [GitHub Issues](https://github.com/codertj93/FunOnline/issues) 告知，将在核实后第一时间移除对应数据源。
 
@@ -96,6 +100,8 @@ iPhone 17e · iOS 26.5 模拟器 · 2026-12-26
 
 ---
 
+</details>
+
 ## 快速开始
 
 ### 环境要求
@@ -106,13 +112,9 @@ iPhone 17e · iOS 26.5 模拟器 · 2026-12-26
 | **iOS** | macOS · Xcode · CocoaPods · iOS Simulator |
 | **Android** | Android Studio · JDK（本机验证 20.0.1）· SDK Platform 37 · Build Tools 36.0.0 · NDK 28.2.13676358 |
 
-### 方式一：macOS 一键开发控制台（推荐）
+开发和修复统一在主工作区的 `master` 上进行。macOS 可双击[开发控制台](scripts/dev/启动开发控制台.command)，输入 `2` 启动 iOS 或 `3` 启动 Android。首次使用 Android 请先在 Android Studio 创建模拟器。
 
-在 Finder 打开 [scripts/dev](scripts/dev)，双击 [启动开发控制台.command](scripts/dev/启动开发控制台.command)：
-- 输入 `2` 编译并启动 **iOS 模拟器**
-- 输入 `3` 自动冷启 AVD、配置端口转发并启动 **Android 模拟器**（首次运行请先在 Android Studio 创建模拟器）
-
-### 方式二：终端命令行
+也可在终端执行以下步骤。
 
 1. 安装依赖并启动 Metro（保持该终端运行）：
 
@@ -137,6 +139,10 @@ npm run android -- --no-bundler
 ---
 
 ## 开发脚本
+
+<details>
+<summary>查看控制台菜单与 Android 打包选项</summary>
+
 
 以下编号对应 [启动开发控制台.command](scripts/dev/启动开发控制台.command) 菜单项，亦可直接在 Finder 中双击对应脚本执行：
 
@@ -177,51 +183,33 @@ npm run android:apk:clean
 
 ---
 
+</details>
+
 ## 技术与结构
 
-### 技术栈速览
+| 目录 | 职责 |
+| --- | --- |
+| [src/app](src/app) · [src/features](src/features) | Expo Router 路由与画报、阅读、乐库、我的四个入口 |
+| [src/ui](src/ui) | 窗口适配、主题、无障碍与手势动效 |
+| [src/data](src/data) · [src/platform](src/platform) | HTTPS 内容、Zustand、TanStack Query、SQLite、本机音频和相册 |
+| [modules](modules) · [plugins](plugins) | 原生窗口能力与 Expo CNG 配置 |
+| [tests](tests) · [scripts](scripts) | 自动化回归、设备检查和内测分发 |
 
-| 维度 | 选型与工程实践 |
-| :--- | :--- |
-| **应用框架** | Expo SDK 58（CNG 连续原生生成）· React Native 0.88.2（New Architecture / Fabric）· Expo Router 文件路由 · TypeScript Strict |
-| **视觉与动效** | 浅/深双色品牌启动页与画报帷幕（`expo-splash-screen`）· 全局浅色/夜间/跟随系统三态主题 · 统一远端图像原语（`RemoteImage`：加载中仅扫光骨架、加载失败才展示静默兜底图 `Placeholder.tsx`）与同步安全区容器（`SafeScreen`）· 原生多页水平分页（`TabPager`）+ UI 线程连续进度标题联动 · iOS 26 原生 Liquid Glass 折射（`expo-glass-effect` + `expo-blur`，自动守卫「降低透明度」）· Android 全版本透明导航栏与状态/导航图标明暗统一判定（`FunWindow` 原生窗口探针 + `withAndroidSystemBars` 启动主题 + `navigationSurface.ts`）· Android 根节点 Portal 浮层（`PanelOverlay.tsx`，iOS 保留原生 Modal）· Reanimated 4 · Gesture Handler 3 |
-| **媒体引擎** | 根级单实例 `expo-audio` 会话引擎 + `generation` 代次防串音保护 · 在线 HTTPS 流媒体与本地导入音频统一播放 · 零全局权限本机音频批量导入（`expo-document-picker` + SAF 目录导入）· 纯 TS 二进制 MP3/M4A/FLAC 内嵌封面与标签解析 · 系统相册/相机随笔封面选择（`expo-image-picker`）· `expo-image` · `expo-media-library` |
-| **状态与数据** | 全站统一 HTTPS 网络层（`http.ts`：协议校验、超时控制、瞬断重试与结构化 `HttpError`）+ 类型安全偏好存储（`storage.ts`）· 零依赖 RSS/Atom 解析器（`rss.ts`）+ 免费开放活数据采集层（`liveSources.ts` / `live.ts`）· Zustand · TanStack Query · `expo-sqlite`（STRICT Schema、事务升级、缓存、远端收藏快照和本机足迹）· OpenAPI 3.1 契约校验 |
-| **分发与隔离** | `development` / `preview` / `production` 三变体包名与 URL Scheme 隔离 · `fingerprint` 运行时版本策略 · 未授权前阻断生产构建 |
-
-### 目录职责
-
-| 目录 | 职责说明 |
-| :--- | :--- |
-| [src/app](src/app) | 根布局、四栏主导航（`(tabs)`）、全屏图片预览（`photo/[id]`）、播放器（`player`）与队列（`queue`）路由 |
-| [src/features](src/features) | 画报封面、壁纸库、阅读与个人随笔（含键盘避让编辑器与自适应伴读栏）、乐库（按 `index` / `Playlist` / `Pop` / `MiniPlayer` / `PlayerScreen` / `Queue` 分层拆解）、我的（按 `index` / `FavoriteCarousel` / `Favorites` / `Settings` / `Storage` / `hooks` 分层拆解）及意见反馈模块 |
-| [src/ui](src/ui) | 全局日夜主题（`theme.ts`）、统一远端图像（`RemoteImage.tsx`）与加载失败兜底插画（`Placeholder.tsx`）、原生多页分页（`TabPager.tsx`）、四域专属扫光骨架屏（`Skeleton.tsx`）、标准化控件（`Controls.tsx`）、品牌启动帷幕（`LaunchScreen.tsx`）、中文文案资源、Liquid Glass 封装、页面系统栏明暗判定（`navigationSurface.ts`）、根节点浮层 Portal（`PanelOverlay.tsx`）与黑胶唱机动效 |
-| [src/data](src/data) | 统一 HTTPS 请求底层（`http.ts`）、类型安全 JSON 偏好存储（`storage.ts`）、零依赖 RSS/Atom 清洗（`rss.ts`）、零密钥活数据采集与四时段策展（`liveSources.ts` / `live.ts`）、来源许可与撤回矩阵（`sourceRights.ts`）、本地样板目录、本地导入音乐与个人随笔持久化、SQLite 存储与领域纯规则 |
-| [src/platform](src/platform) | 全局根级 `expo-audio` 播放会话引擎、本机音频文件导入器、随笔图片选择器、Android 应用内更新检查、远端/本地相册最小权限写入适配器与进程内诊断计数 |
-| [modules](modules) · [plugins](plugins) | `FunWindow` 原生窗口探针模块（含 Android 导航栏图标明暗同步）、Android 工具链、包体精简与启动/主题系统栏 CNG 配置插件（`withAndroidToolchain` / `withAndroidPackaging` / `withAndroidSystemBars`） |
-| [tests](tests) | 统一 HTTP 层与重试、活数据解析/降级/偏好与骨架屏状态机、业务规则、SQLite 迁移、音频故障与会话状态、路由导航及仓库完整性自动化单测 |
-
----
+开发与预览包隔离，运行时使用 fingerprint。生产构建默认阻断。
 
 ## 测试与验收
 
-### 提交前全量门禁
-
-每次提交和推送前，先确认最新预览 APK 已分发到蒲公英。全量检查覆盖 TypeScript 严格检查、ESLint、191 项 Node 自动化测试、OpenAPI 契约、SQLite Schema、Expo 依赖一致性、`expo-doctor`、README 链接、敏感文件审计和分发核验：
+提交前执行全量校验和归档验证。全量校验包含[分发核验](scripts/verify_distribution.py)，会比对源码、唯一预览 APK、蒲公英回执、公开页和 README。仅文档变更也需核验，任一项不符或无法确认时暂停提交和推送。
 
 ```sh
-npm run verify:m0
 bash scripts/dev/提交前全量校验.command
 npm run verify:archive
+
+# 推送前再次核验
+python3 scripts/verify_distribution.py
 ```
 
-### 蒲公英分发与提交检查
-
-[发布脚本](scripts/publish_pgyer.py) 默认只读。取得分发授权并验证候选包后，使用 `python3 scripts/publish_pgyer.py --publish "本次更新说明"` 上传。脚本仅更新原 Android 预览渠道，阻止相同或更低构建号重复发布。若上传后查询超时，先复核后台，避免重复上传。
-
-分发机使用本地 Git 配置 `funonline.pgyerAppId` 指定应用标识。API Key 从当前用户的 macOS 登录钥匙串读取，仅供分发脚本使用。禁止把密钥写入代码、配置文件、命令参数或更新说明。
-
-[分发核验](scripts/verify_distribution.py) 比对源码、预览 APK 的 SHA-256、本地分发回执、公开页当前版本标识和 README 下载信息。构建和分发回执均保留在被忽略的 `dist/apk/`。仅文档改动可复用已核验的包。分发机通过 `git config --local core.hooksPath .githooks` 启用提交前检查。钩子不读取密钥、不上传文件，无法核实时停止提交。
+[蒲公英分发脚本](scripts/publish_pgyer.py) 默认只读。仅在获授权后分发，凭据从本机登录钥匙串读取。详见[发布规范](docs/skills/funonline-release/SKILL.md)。
 
 ### 双端冒烟与冷启测量
 
