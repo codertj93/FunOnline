@@ -718,9 +718,26 @@ function NoteForm({ existing }: { existing?: LocalNote }) {
               },
             ]}
           >
-            <Text style={styles.caption}>
-              {bodyCount} / 5000
-            </Text>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text
+                style={[styles.caption, { fontVariant: ['tabular-nums'] }]}
+              >
+                {bodyCount} / 5000
+              </Text>
+              {!editing && hasDraftContent && draftHintText ? (
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: 11,
+                    lineHeight: 15,
+                    color:
+                      draftStatus === 'error' ? colors.red : colors.muted,
+                  }}
+                >
+                  {draftHintText}
+                </Text>
+              ) : null}
+            </View>
             <View style={[styles.row, { gap: 4 }]}>
               <Button
                 plain

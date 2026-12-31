@@ -28,8 +28,9 @@ import { w } from '@/ui/words'
 import { useSoundtrack } from '../useSoundtrack'
 import { copy } from './copy'
 import type { EffectivePaperTheme } from './model'
+import { papers } from './ReaderTools'
 
-/** 三态阅读纸色对应的伴读条配色表（PV01 / PV05）：Android 端采用 0.95–0.96 高遮蔽色避免正文透叠。 */
+/** 三态阅读纸色对应的伴读条配色表（PV01 / PV05）：前景色统一取自 papers 单一真相源，Android 端采用 0.95–0.96 高遮蔽色。 */
 const DOCK_PALETTE: Record<
   EffectivePaperTheme,
   {
@@ -42,24 +43,24 @@ const DOCK_PALETTE: Record<
   }
 > = {
   white: {
-    ink: '#201F1B',
-    mutedInk: '#655F58',
+    ink: papers.white.ink,
+    mutedInk: papers.white.muted,
     accentBg: 'rgba(165, 55, 20, 0.12)',
-    accentFg: '#A53714',
+    accentFg: papers.white.accent,
     iosTint: 'rgba(252, 250, 245, 0.58)',
     androidTint: 'rgba(252, 250, 245, 0.96)',
   },
   warm: {
-    ink: '#342516',
-    mutedInk: '#695A42',
+    ink: papers.warm.ink,
+    mutedInk: papers.warm.muted,
     accentBg: 'rgba(147, 50, 22, 0.14)',
-    accentFg: '#933216',
+    accentFg: papers.warm.accent,
     iosTint: 'rgba(244, 233, 211, 0.68)',
     androidTint: 'rgba(244, 233, 211, 0.96)',
   },
   night: {
-    ink: '#F3EFE8',
-    mutedInk: 'rgba(243, 239, 232, 0.76)',
+    ink: papers.night.ink,
+    mutedInk: papers.night.muted,
     accentBg: 'rgba(255, 255, 255, 0.14)',
     accentFg: '#FFFFFF',
     iosTint: 'rgba(22, 28, 38, 0.60)',

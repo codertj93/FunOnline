@@ -21,12 +21,17 @@ import { StatusBar } from 'expo-status-bar'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, {
+  Easing,
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
+  withRepeat,
+  withSequence,
   withTiming,
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 import Svg, { Path } from 'react-native-svg'
+import { useMotionRestriction } from '@/ui/motionPreference'
 import { tracks as builtinTracks } from '@/data/catalog'
 import {
   findTrack,
@@ -78,6 +83,93 @@ const QUEUE_PALETTES = {
 } as const
 
 const duration = 245
+
+/** 播放中三柱微律动音频指示条（UI 线程驱动，减少动态模式下静默降级为实心音浪图标）。 */
+function EqualizerBars({ color }: { color: string }) {
+  const reduced = useMotionRestriction()
+  const b1 = useSharedValue(0.35)
+  const b2 = useSharedValue(0.85)
+  const b3 = useSharedValue(0.5)
+
+  useEffect(() => {
+    if (reduced) {
+      cancelAnimation(b1)
+      cancelAnimation(b2)
+      cancelAnimation(b3)
+      return
+    }
+    const ease = Easing.inOut(Easing.quad)
+    b1.set(
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: 360, easing: ease }),
+          withTiming(0.28, { duration: 380, easing: ease }),
+        ),
+        -1,
+        false,
+      ),
+    )
+    b2.set(
+      withRepeat(
+        withSequence(
+          withTiming(0.32, { duration: 310, easing: ease }),
+          withTiming(1, { duration: 340, easing: ease }),
+        ),
+        -1,
+        false,
+      ),
+    )
+    b3.set(
+      withRepeat(
+        withSequence(
+          withTiming(0.95, { duration: 420, easing: ease }),
+          withTiming(0.3, { duration: 360, easing: ease }),
+        ),
+        -1,
+        false,
+      ),
+    )
+    return () => {
+      cancelAnimation(b1)
+      cancelAnimation(b2)
+      cancelAnimation(b3)
+    }
+  }, [reduced, b1, b2, b3])
+
+  const s1 = useAnimatedStyle(() => ({ transform: [{ scaleY: b1.get() }] }))
+  const s2 = useAnimatedStyle(() => ({ transform: [{ scaleY: b2.get() }] }))
+  const s3 = useAnimatedStyle(() => ({ transform: [{ scaleY: b3.get() }] }))
+
+  if (reduced) return <Wave size={20} color={color} />
+
+  return (
+    <View
+      accessible={false}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'flex-end',
+        gap: 2.5,
+        height: 15,
+      }}
+    >
+      {[s1, s2, s3].map((anim, idx) => (
+        <Animated.View
+          key={idx}
+          style={[
+            {
+              width: 3,
+              height: 14,
+              borderRadius: 1.5,
+              backgroundColor: color,
+              transformOrigin: 'bottom',
+            },
+            anim,
+          ]}
+        />
+      ))}
+    </View>
+  )
+}
 
 /** 优先播放和立即播放使用不同图标，避免混淆即将播放与当前曲目。 */
 function Prioritize({ color }: { color: string }) {
@@ -375,7 +467,7 @@ export function Queue({
                 {live ? (
                   <View style={styles.indicator}>
                     {playing ? (
-                      <Wave size={21} color={c.white} />
+                      <EqualizerBars color={c.white} />
                     ) : (
                       <Play size={18} active color={c.white} />
                     )}

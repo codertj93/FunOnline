@@ -328,3 +328,71 @@ test('T11 · 深浅主题色板映射到导航容器底色时与纸面色完全�
   assert.equal(buildNavigationColors(lightPalette).background, lightPalette.paper)
   assert.ok(relativeLuminance(buildNavigationColors(darkPalette).background) < 0.02)
 })
+
+test('UC01 · 深浅主题 BottomSheet 选项与顶部灵动 Toast 语义令牌均满足 WCAG AA ≥ 4.5:1', () => {
+  for (const [name, palette] of [
+    ['light', lightPalette],
+    ['dark', darkPalette],
+  ]) {
+    const pairs = [
+      ['ink on sheet', palette.ink, palette.sheet],
+      ['ink on sheetOptionBg', palette.ink, palette.sheetOptionBg],
+      ['green on sheetOptionSelectedBg', palette.green, palette.sheetOptionSelectedBg],
+      ['toastInk on toastSurface', palette.toastInk, palette.toastSurface],
+      ['toastAccent on toastSurface', palette.toastAccent, palette.toastSurface],
+      ['toastErrorInk on toastErrorBg', palette.toastErrorInk, palette.toastErrorBg],
+    ]
+    for (const [label, fg, bg] of pairs) {
+      const ratio = contrastRatio(fg, bg)
+      assert.ok(
+        ratio >= 4.5,
+        `${name} ${label} (${fg} on ${bg}) 对比度 ${ratio.toFixed(2)}:1 < 4.5:1`,
+      )
+    }
+  }
+})
+
+test('UC02 · 全站弹层统一、视频竖屏 Sheet 主题化、顶部 Toast 与高频交互回归防线', () => {
+  const sheetSrc = read('src/ui/BottomSheet.tsx')
+  assert.match(sheetSrc, /Gesture\.Pan\(\)/)
+  assert.match(sheetSrc, /closingRef/)
+  assert.match(sheetSrc, /closingSV/)
+  assert.match(sheetSrc, /accessibilityViewIsModal/)
+  assert.match(sheetSrc, /BackHandler/)
+
+  const overlaySrc = read('src/ui/Overlay.tsx')
+  assert.match(overlaySrc, /<BottomSheet/)
+  assert.match(overlaySrc, /justifyContent:\s*'flex-start'/)
+  assert.match(overlaySrc, /colors\.toastSurface|colors\.toastInk/)
+  assert.doesNotMatch(overlaySrc, /#161C26/)
+
+  const videoSrc = read('src/features/video/VideoPlayerScreen.tsx')
+  assert.match(videoSrc, /<BottomSheet/)
+  assert.match(videoSrc, /<SideDrawer/)
+  assert.match(videoSrc, /colors\.sheetOptionSelectedBg/)
+  assert.match(videoSrc, /seekRippleWrap/)
+  assert.doesNotMatch(videoSrc, /#131822/)
+
+  const tabBarSrc = read('src/app/(tabs)/_layout.tsx')
+  assert.match(tabBarSrc, /emitTabReselect\(/)
+  assert.match(tabBarSrc, /TabSlotButton/)
+  assert.doesNotMatch(tabBarSrc, /opacity:\s*pressed\s*\?\s*0\.68/)
+
+  const miniSrc = read('src/features/music/MiniPlayer.tsx')
+  assert.match(miniSrc, /Gesture\.Pan\(\)/)
+  assert.match(miniSrc, /skipTrack/)
+
+  const cinemaSrc = read('src/features/video/Cinema.tsx')
+  assert.match(cinemaSrc, /<CinemaSkeleton/)
+  assert.match(cinemaSrc, /removeVideoResume/)
+  assert.match(cinemaSrc, /searchHotKeywords/)
+
+  const settingsSrc = read('src/features/library/Settings.tsx')
+  assert.match(settingsSrc, /<Segments/)
+
+  const musicHeroSrc = read('src/features/music/index.tsx')
+  assert.match(musicHeroSrc, /computeFeaturedTitleMetrics/)
+  assert.match(musicHeroSrc, /minWidth:\s*0/)
+  assert.match(musicHeroSrc, /numberOfLines=\{2\}/)
+  assert.match(musicHeroSrc, /flexShrink:\s*0/)
+})

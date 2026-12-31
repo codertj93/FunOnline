@@ -2,21 +2,32 @@
  * M2 · 全局唯一悬浮迷你播放条（src/features/music/MiniPlayer.tsx）
  *
  * 设计与性能约束：
- * 1. 仅由根四栏布局在非画报的一级首页挂载，二级子页自动收起；
+ * 1. 仅由根五栏布局在非画报的一级首页挂载，二级子页自动收起；
  * 2. 顶部 2.5pt 进度细线拆分为独立叶组件（MiniProgressBar），避免高频音频时间回调重绘整个迷你条；
  * 3. 全量适配浅色/夜间主题与液态毛玻璃折射材质（iOS 26 GlassView / Android 高遮蔽着色层防底字透叠 · PV05）；
- * 4. 关闭按钮采用 48×48 逻辑像素触控热区，满足双端无障碍规范（PV08）。
+ * 4. 入场仅驱动 translateY 弹簧上浮（严禁对 LiquidSurface 父容器做 opacity 动画），曲目信息区支持左右轻滑快捷切歌；
+ * 5. 关闭按钮采用 48×48 逻辑像素触控热区，满足双端无障碍规范（PV08）。
  */
+import { useCallback, useEffect, useMemo } from 'react'
 import { Platform, Text, View } from 'react-native'
+import { Gesture, GestureDetector } from 'react-native-gesture-handler'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 import { router } from 'expo-router'
 import {
   trackCoverSource,
   useLocalTracks,
   useRemoteTracks,
 } from '@/data/localTracks'
-import { current, dismiss, useSession } from '@/platform/player'
+import { current, dismiss, step, useSession } from '@/platform/player'
 import { c, Icon, radii, s, Tap, useTheme } from '@/ui'
 import { LiquidSurface } from '@/ui/Glass'
+import { tapSelection } from '@/ui/haptics'
 import { Close, QueueIcon } from '@/ui/icons'
 import { SpinningDisc, SpringPressable } from '@/ui/Motion'
 import { DiscFace } from '@/ui/Record'
@@ -24,6 +35,12 @@ import { usePane } from '@/ui/Window'
 import { w } from '@/ui/words'
 import { Toggle } from './controls'
 import { musicCopy as copy } from './copy'
+
+const MINI_SPRING = {
+  duration: 280,
+  dampingRatio: 0.86,
+  reduceMotion: ReduceMotion.System,
+}
 
 /** 独立订阅迷你条顶部进度细线，避免 Mini 主容器频繁重渲染；冷启未加载时以曲目已知时长兜底 */
 function MiniProgressBar({ isDark }: { isDark: boolean }) {
@@ -63,10 +80,62 @@ export function Mini() {
   const { width, fontScale, height } = usePane()
   const compact = width < 360 || fontScale >= 1.4 || height < 480
   const t = useSession(current)
+  const queueLen = useSession((st) => st.ids.length)
   const playing = useSession((st) => st.playing)
   const loading = useSession((st) => st.loading)
   const dismissed = useSession((st) => st.dismissed)
   const failed = useSession((st) => st.failed)
+
+  const enterY = useSharedValue(28)
+  const swipeX = useSharedValue(0)
+  const visible = Boolean(t && !dismissed)
+
+  useEffect(() => {
+    if (!visible) return
+    enterY.set(28)
+    enterY.set(withSpring(0, MINI_SPRING))
+  }, [visible, enterY])
+
+  const skipTrack = useCallback((dir: 1 | -1) => {
+    tapSelection()
+    step(dir)
+  }, [])
+
+  // 曲目信息区支持左右轻滑切换下一首 / 上一首，与右侧按钮及页面纵向滚动正交隔离。
+  const swipeGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(queueLen > 1)
+        .maxPointers(1)
+        .activeOffsetX([-24, 24])
+        .failOffsetY([-14, 14])
+        .onUpdate((e) => {
+          'worklet'
+          swipeX.set(Math.max(-34, Math.min(34, e.translationX * 0.24)))
+        })
+        .onEnd((e, success) => {
+          'worklet'
+          swipeX.set(withSpring(0, MINI_SPRING))
+          if (!success) return
+          if (e.translationX < -42 || e.velocityX < -520) {
+            scheduleOnRN(skipTrack, 1)
+          } else if (e.translationX > 42 || e.velocityX > 520) {
+            scheduleOnRN(skipTrack, -1)
+          }
+        })
+        .onFinalize(() => {
+          'worklet'
+          swipeX.set(withSpring(0, MINI_SPRING))
+        }),
+    [queueLen, skipTrack, swipeX],
+  )
+
+  const containerStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: enterY.get() }],
+  }))
+  const trackShiftStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: swipeX.get() }],
+  }))
 
   if (!t || dismissed) return null
 
@@ -82,12 +151,15 @@ export function Mini() {
   const closeColor = isDark ? 'rgba(255,255,255,0.68)' : colors.muted
 
   return (
-    <View
-      style={{
-        paddingHorizontal: Platform.OS === 'ios' ? 18 : 16,
-        alignItems: 'center',
-        zIndex: 10,
-      }}
+    <Animated.View
+      style={[
+        {
+          paddingHorizontal: Platform.OS === 'ios' ? 18 : 16,
+          alignItems: 'center',
+          zIndex: 10,
+        },
+        containerStyle,
+      ]}
     >
       <LiquidSurface
         isInteractive
@@ -137,40 +209,44 @@ export function Mini() {
               },
             ]}
           >
-            <Tap
-              label={`${w.player} ${t.title}`}
-              onPress={() => router.push('/player')}
-              style={[
-                s.row,
-                { flex: 1, minHeight: 48, gap: 10, paddingRight: 4 },
-              ]}
-            >
-              {!compact ? (
-                <SpinningDisc
-                  key={t.id}
-                  active={playing && !failed && !loading}
-                  style={{ width: 40 }}
+            <GestureDetector gesture={swipeGesture}>
+              <Animated.View style={[{ flex: 1 }, trackShiftStyle]}>
+                <Tap
+                  label={`${w.player} ${t.title}`}
+                  onPress={() => router.push('/player')}
+                  style={[
+                    s.row,
+                    { flex: 1, minHeight: 48, gap: 10, paddingRight: 4 },
+                  ]}
                 >
-                  <DiscFace compact id={t.id} src={trackCoverSource(t)} />
-                </SpinningDisc>
-              ) : null}
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text
-                  numberOfLines={1}
-                  style={[s.label, { color: titleColor, fontSize: 15 }]}
-                >
-                  {t.title}
-                </Text>
-                {!compact || failed ? (
-                  <Text
-                    numberOfLines={1}
-                    style={[s.caption, { color: subColor }]}
-                  >
-                    {failed ? w.error : (t.artist ?? w.artist)}
-                  </Text>
-                ) : null}
-              </View>
-            </Tap>
+                  {!compact ? (
+                    <SpinningDisc
+                      key={t.id}
+                      active={playing && !failed && !loading}
+                      style={{ width: 40 }}
+                    >
+                      <DiscFace compact id={t.id} src={trackCoverSource(t)} />
+                    </SpinningDisc>
+                  ) : null}
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text
+                      numberOfLines={1}
+                      style={[s.label, { color: titleColor, fontSize: 15 }]}
+                    >
+                      {t.title}
+                    </Text>
+                    {!compact || failed ? (
+                      <Text
+                        numberOfLines={1}
+                        style={[s.caption, { color: subColor }]}
+                      >
+                        {failed ? w.error : (t.artist ?? w.artist)}
+                      </Text>
+                    ) : null}
+                  </View>
+                </Tap>
+              </Animated.View>
+            </GestureDetector>
             <Toggle lightSurface={!isDark} />
             <Icon
               icon={QueueIcon}
@@ -196,6 +272,6 @@ export function Mini() {
           </View>
         </View>
       </LiquidSurface>
-    </View>
+    </Animated.View>
   )
 }

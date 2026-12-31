@@ -38,7 +38,8 @@ import { Film, Landscape, Journal, MusicNotes, Profile } from '@/ui/icons'
 import { Mini } from '@/features/music'
 import { radii, useTheme } from '@/ui'
 import { LiquidSurface } from '@/ui/Glass'
-import { tapSelection } from '@/ui/haptics'
+import { tapLight, tapSelection } from '@/ui/haptics'
+import { emitTabReselect } from '@/ui/tabEvents'
 import { w } from '@/ui/words'
 
 const sections = [
@@ -54,6 +55,86 @@ const LENS_SPRING = {
   duration: 280,
   dampingRatio: 0.86,
   reduceMotion: ReduceMotion.System,
+}
+const TAB_PRESS_SPRING = {
+  duration: 150,
+  dampingRatio: 0.9,
+  reduceMotion: ReduceMotion.System,
+}
+
+/** 单个底栏图标槽位：按下采用 UI 线程克制微缩（0.92），绝不对 LiquidSurface 施加 opacity 变化。 */
+function TabSlotButton({
+  title,
+  Glyph,
+  color,
+  focused,
+  rail,
+  labels,
+  softBg,
+  onPress,
+  onLongPress,
+}: {
+  title: string
+  Glyph: (typeof sections)[number]['Glyph']
+  color: string
+  focused: boolean
+  rail: boolean
+  labels: boolean
+  softBg: string
+  onPress: () => void
+  onLongPress: () => void
+}) {
+  const scale = useSharedValue(1)
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.get() }],
+  }))
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityLabel={title}
+      accessibilityState={{ selected: focused }}
+      style={{
+        flex: 1,
+        height: rail ? undefined : '100%',
+        width: rail ? '100%' : undefined,
+        backgroundColor: rail && focused ? softBg : undefined,
+        borderRadius: 24,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+      onPressIn={() => {
+        scale.set(withSpring(0.92, TAB_PRESS_SPRING))
+      }}
+      onPressOut={() => {
+        scale.set(withSpring(1, TAB_PRESS_SPRING))
+      }}
+      onLongPress={onLongPress}
+      onPress={onPress}
+    >
+      <Animated.View
+        style={[
+          { alignItems: 'center', justifyContent: 'center', gap: 2 },
+          animStyle,
+        ]}
+      >
+        <Glyph size={24} color={color} active={focused} />
+        {labels ? (
+          <Text
+            numberOfLines={1}
+            maxFontSizeMultiplier={rail ? 1.25 : 1.45}
+            style={{
+              color,
+              fontSize: 11,
+              lineHeight: 14,
+              fontWeight: focused ? '700' : '500',
+            }}
+          >
+            {title}
+          </Text>
+        ) : null}
+      </Animated.View>
+    </Pressable>
+  )
 }
 
 type TabBarProps = Parameters<
@@ -162,7 +243,7 @@ function FloatingTabBar({
         pointerEvents="box-none"
         style={rail ? {
           position: 'absolute', left: insets.left + 10,
-          bottom: (height - insets.top + insets.bottom - 310) / 2, width: 68,
+          bottom: (height - insets.top + insets.bottom - 356) / 2, width: 68,
           zIndex: 20,
         } : {
           paddingHorizontal: Platform.OS === 'ios' ? 14 : 12,
@@ -194,7 +275,7 @@ function FloatingTabBar({
               flexDirection: rail ? 'column' : 'row',
               alignItems: 'center',
               padding: PILL_PAD,
-              height: rail ? 310 : labels ? barHeight : 62,
+              height: rail ? 356 : labels ? barHeight : 62,
             }}
           >
             {/* UI 线程弹簧滑动选中透镜，兼容 iOS 26 液态玻璃与 Android Fabric 圆角 */}
@@ -237,22 +318,15 @@ function FloatingTabBar({
                   ? colors.green
                   : colors.muted
               return (
-                <Pressable
+                <TabSlotButton
                   key={route.key}
-                  accessibilityRole="tab"
-                  accessibilityLabel={tab.title}
-                  accessibilityState={{ selected: focused }}
-                  style={({ pressed }) => ({
-                    flex: 1,
-                    height: rail ? undefined : '100%',
-                    width: rail ? '100%' : undefined,
-                    backgroundColor: rail && focused ? colors.soft : undefined,
-                    borderRadius: 24,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 2,
-                    opacity: pressed ? 0.68 : 1,
-                  })}
+                  title={tab.title}
+                  Glyph={tab.Glyph}
+                  color={color}
+                  focused={focused}
+                  rail={rail}
+                  labels={labels}
+                  softBg={colors.soft}
                   onLongPress={() =>
                     emitter.emit({
                       type: 'tabLongPress',
@@ -273,23 +347,13 @@ function FloatingTabBar({
                     } else if (!onRootTab) {
                       tapSelection()
                       router.navigate(tab.href)
+                    } else {
+                      // 再次轻点当前一级首页 Tab：触发平滑回顶或回第 1 期
+                      tapLight()
+                      emitTabReselect(tab.name)
                     }
                   }}
-                >
-                  <tab.Glyph size={24} color={color} active={focused} />
-                  {labels ? <Text
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={rail ? 1.25 : 1.45}
-                    style={{
-                      color,
-                      fontSize: 11,
-                      lineHeight: 14,
-                      fontWeight: focused ? '700' : '500',
-                    }}
-                  >
-                    {tab.title}
-                  </Text> : null}
-                </Pressable>
+                />
               )
             })}
           </View>

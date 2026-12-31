@@ -8,6 +8,7 @@
  * 3. 中段标题按中文字符数智能计算宋体字号以杜绝七字孤字折行，期号胶囊与暗幕梯度保证任意明暗封面可读；
  * 4. 底部以一张统一暗色半透明伴读卡整合「本期伴读」与「本期配乐」，左右 1:1 跟手换期绝不抢占在播音乐。
  */
+import { useCallback, useEffect } from 'react'
 import {
   Platform,
   RefreshControl,
@@ -16,6 +17,7 @@ import {
   Text,
   View,
 } from 'react-native'
+import { Image } from 'expo-image'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, {
   interpolateColor,
@@ -55,6 +57,7 @@ import { toast } from '@/ui/Overlay'
 import { RemoteImage } from '@/ui/RemoteImage'
 import { CoverSkeleton, EditorialReveal } from '@/ui/Skeleton'
 import { TabPager, useTabPager } from '@/ui/TabPager'
+import { useTabReselect } from '@/ui/tabEvents'
 import { usePane } from '@/ui/Window'
 import { w } from '@/ui/words'
 import { usePhotoOrigin } from './photoOrigin'
@@ -199,6 +202,28 @@ export function Cover() {
       true,
     )
   const pager = useTabPager(curated.length, i, setIssue)
+
+  // 二次点击「画报」Tab 时平滑跳回第 1 期，形成一致的导航回顶闭环
+  const handleTabReselect = useCallback(() => {
+    if (i !== 0) pager.goTo(0)
+  }, [i, pager])
+  useTabReselect('(wall)', handleTabReselect)
+
+  // 静默预解码相邻两期封面图，消除换期时的短暂黑帧或解码延迟
+  useEffect(() => {
+    if (curated.length <= 1) return
+    const uris: string[] = []
+    for (const delta of [-1, 1]) {
+      const neighbor = curated[(i + delta + curated.length) % curated.length]
+      const photo = allPhotos.find((p) => p.id === neighbor?.photo)
+      if (!photo) continue
+      const src = photoSource(photo)
+      if (typeof src !== 'number' && src.uri) uris.push(src.uri)
+    }
+    if (uris.length > 0) {
+      void Image.prefetch(uris, 'memory-disk').catch(() => {})
+    }
+  }, [i, curated, allPhotos])
 
   const { frame, height, usable, fontScale } = usePane()
   const safe = useSafeAreaInsets()

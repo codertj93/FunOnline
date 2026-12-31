@@ -56,10 +56,21 @@ export function Storage() {
     if (!confirmed) return
     setVideoCacheBusy(true)
     try {
+      const beforeBytes = videoCacheBytes ?? (await readVideoCacheBytes())
       const ok = await clearVideoDiskCache()
-      if (ok) setVideoCacheBytes(await readVideoCacheBytes())
+      let clearedTitle: string = videoCopy.videoCacheCleared
+      if (ok) {
+        const afterBytes = await readVideoCacheBytes()
+        setVideoCacheBytes(afterBytes)
+        const freed = Math.max(0, beforeBytes - afterBytes)
+        if (freed >= 1024 * 1024) {
+          clearedTitle = `${videoCopy.videoCacheCleared} · 释放 ${(freed / (1024 * 1024)).toFixed(1)} MB`
+        } else if (freed >= 1024) {
+          clearedTitle = `${videoCopy.videoCacheCleared} · 释放 ${Math.round(freed / 1024)} KB`
+        }
+      }
       toast.show({
-        title: ok ? videoCopy.videoCacheCleared : w.clearFail,
+        title: ok ? clearedTitle : w.clearFail,
         tone: ok ? 'success' : 'error',
       })
     } finally {
@@ -128,7 +139,12 @@ export function Storage() {
                 gap: 4,
               }}
             >
-              <Text style={[s.title, { color: colors.green }]}>
+              <Text
+                style={[
+                  s.title,
+                  { color: colors.green, fontVariant: ['tabular-nums'] },
+                ]}
+              >
                 {metric.value}
               </Text>
               <Text style={s.caption}>{metric.label}</Text>

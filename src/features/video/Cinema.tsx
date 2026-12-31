@@ -10,6 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +18,7 @@ import {
   View,
   type TextInputInstance,
 } from 'react-native'
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated'
 import { LinearGradient } from 'expo-linear-gradient'
 import { router } from 'expo-router'
 import { art } from '@/data/catalog'
@@ -25,6 +27,7 @@ import {
   findVideoInState,
   prefetchVideoStreams,
   refreshVideoCatalog,
+  removeVideoResume,
   searchRemoteVideos,
   toggleVideoFavorite,
   useVideoCatalog,
@@ -48,10 +51,11 @@ import {
 } from '@/ui'
 import { FeedList } from '@/ui/Feed'
 import { Close, Heart, Play, Search } from '@/ui/icons'
-import { tapSelection } from '@/ui/haptics'
+import { tapLight, tapSelection } from '@/ui/haptics'
 import { SpringPressable } from '@/ui/Motion'
 import { toast } from '@/ui/Overlay'
 import { RemoteImage } from '@/ui/RemoteImage'
+import { CinemaSkeleton } from '@/ui/Skeleton'
 import { TabPager, useTabPager } from '@/ui/TabPager'
 import { usePane } from '@/ui/Window'
 import { w } from '@/ui/words'
@@ -171,8 +175,8 @@ export function Cinema() {
     setRemoteSearching(false)
   }
 
-  const handleRemoteSearch = async () => {
-    const q = query.trim()
+  const handleRemoteSearch = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? query).trim()
     if (!q) return
     tapSelection()
     searchAbortRef.current?.abort()
@@ -354,13 +358,19 @@ export function Cinema() {
     )
   }
 
+  const initialCinemaLoading =
+    scenarioMode === 'normal' &&
+    state.refreshing &&
+    state.fetchedAt === null &&
+    state.liveVideos.length === 0
+
   const pages = copy.categories.map((cat, idx) => {
     const items = channelLists[idx] ?? []
     const isAllTab = idx === 0
     return (
       <FeedList<CatalogVideo>
         key={cat}
-        items={items}
+        items={initialCinemaLoading ? [] : items}
         keyOf={(item) => item.id}
         gap={16}
         initialRows={4}
@@ -369,7 +379,9 @@ export function Cinema() {
         refresh={() => void handleRefreshBatch()}
         render={renderVideoCard}
         footer={
-          items.length === 0 ? (
+          initialCinemaLoading ? (
+            <CinemaSkeleton />
+          ) : items.length === 0 ? (
             <Empty
               title={copy.emptyTitle}
               body={copy.emptyHint}
@@ -401,10 +413,8 @@ export function Cinema() {
                   ? { uri: item.coverUrl }
                   : art[item.pic % art.length]
                 return (
-                  <Tap
+                  <View
                     key={item.id}
-                    label={`${copy.continueWatching} ${item.title}`}
-                    onPress={() => openVideo(item)}
                     style={[
                       styles.resumeCard,
                       {
@@ -413,43 +423,66 @@ export function Cinema() {
                       },
                     ]}
                   >
-                    <View style={styles.resumeThumb}>
-                      <RemoteImage
-                        src={thumb}
-                        kind="photo"
-                        dark
-                        compact
-                        style={StyleSheet.absoluteFill}
-                      />
-                      <LinearGradient
-                        pointerEvents="none"
-                        colors={['transparent', 'rgba(9,12,17,0.75)']}
-                        style={StyleSheet.absoluteFill}
-                      />
-                      <View style={styles.resumeTimePill}>
-                        <Text style={styles.tagText}>
-                          {copy.watchedAt(formatVideoTime(positionSec))}
-                        </Text>
+                    <Tap
+                      label={`${copy.continueWatching} ${item.title}`}
+                      onPress={() => openVideo(item)}
+                    >
+                      <View style={styles.resumeThumb}>
+                        <RemoteImage
+                          src={thumb}
+                          kind="photo"
+                          dark
+                          compact
+                          style={StyleSheet.absoluteFill}
+                        />
+                        <LinearGradient
+                          pointerEvents="none"
+                          colors={['rgba(9,12,17,0.34)', 'transparent', 'rgba(9,12,17,0.75)']}
+                          locations={[0, 0.35, 1]}
+                          style={StyleSheet.absoluteFill}
+                        />
+                        <View style={styles.resumeTimePill}>
+                          <Text style={styles.tagText}>
+                            {copy.watchedAt(formatVideoTime(positionSec))}
+                          </Text>
+                        </View>
+                        <View pointerEvents="none" style={styles.progressTrack}>
+                          <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                        </View>
                       </View>
-                      <View pointerEvents="none" style={styles.progressTrack}>
-                        <View style={[styles.progressFill, { width: `${pct}%` }]} />
-                      </View>
-                    </View>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        s.caption,
-                        {
-                          color: colors.ink,
-                          fontWeight: '600',
-                          paddingHorizontal: 8,
-                          paddingVertical: 6,
-                        },
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          s.caption,
+                          {
+                            color: colors.ink,
+                            fontWeight: '600',
+                            paddingHorizontal: 8,
+                            paddingVertical: 6,
+                          },
+                        ]}
+                      >
+                        {item.title}
+                      </Text>
+                    </Tap>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${copy.removeResume} ${item.title}`}
+                      hitSlop={8}
+                      onPress={() => {
+                        tapLight()
+                        if (removeVideoResume(item.id)) {
+                          toast.show({ title: copy.resumeRemoved, tone: 'info' })
+                        }
+                      }}
+                      style={({ pressed }) => [
+                        styles.resumeRemoveBtn,
+                        pressed && { opacity: 0.7 },
                       ]}
                     >
-                      {item.title}
-                    </Text>
-                  </Tap>
+                      <Close size={12} color={cinemaPalette.ink} strokeWidth={2.2} />
+                    </Pressable>
+                  </View>
                 )
               })}
             </ScrollView>
@@ -484,7 +517,8 @@ export function Cinema() {
       </HomeBar>
 
       {searchOpen ? (
-        <View
+        <Animated.View
+          entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
           style={{
             paddingHorizontal: pageGutter(width),
             paddingTop: 10,
@@ -554,7 +588,54 @@ export function Cinema() {
               />
             ) : null}
           </View>
-          {isSearching ? (
+          {!isSearching ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{
+                alignItems: 'center',
+                gap: 8,
+                paddingVertical: 2,
+              }}
+            >
+              <Text style={s.caption}>{copy.searchHotTitle}</Text>
+              {copy.searchHotKeywords.map((kw) => (
+                <SpringPressable
+                  key={kw}
+                  label={kw}
+                  haptic
+                  scaleTo={0.95}
+                  onPress={() => {
+                    setQuery(kw)
+                    setRemoteHits(null)
+                    if (scenarioMode === 'normal') {
+                      void handleRemoteSearch(kw)
+                    }
+                  }}
+                  style={{
+                    minHeight: 34,
+                    paddingHorizontal: 12,
+                    borderRadius: radii.pill,
+                    backgroundColor: colors.tint,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: colors.line,
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '600',
+                      color: colors.ink,
+                    }}
+                  >
+                    {kw}
+                  </Text>
+                </SpringPressable>
+              ))}
+            </ScrollView>
+          ) : (
             <View style={[s.spread, { flexWrap: 'wrap', gap: 8 }]}>
               <Text style={s.caption} accessibilityLiveRegion="polite">
                 {remoteSearching
@@ -590,8 +671,8 @@ export function Cinema() {
                 </SpringPressable>
               ) : null}
             </View>
-          ) : null}
-        </View>
+          )}
+        </Animated.View>
       ) : null}
 
       {isSearching ? (
@@ -700,5 +781,18 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 5,
     backgroundColor: 'rgba(9, 12, 17, 0.76)',
+  },
+  resumeRemoveBtn: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(9, 12, 17, 0.68)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 })

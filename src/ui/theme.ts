@@ -63,6 +63,23 @@ export const lightPalette = {
   shimmer: '#E6E3D9',
   sheet: '#FAF8F2',
   sheetButton: '#EAE8DF',
+  /** 模态遮罩中性暖暗幕，替代带色偏的旧遮罩，兼容纸白与暗幕界面 */
+  scrimBackdrop: 'rgba(18, 17, 15, 0.42)',
+  /** 底部抽屉顶部拖拽把手（Grabber） */
+  sheetHandle: '#CFC8BD',
+  /** 底部弹层选项常态背景与细描边 */
+  sheetOptionBg: '#F1EDE6',
+  sheetOptionBorder: '#E2DBD0',
+  /** 底部弹层选项选中态背景与强调描边（与 colors.green 对比度 ≥ 5.5:1） */
+  sheetOptionSelectedBg: '#F5E7DC',
+  sheetOptionSelectedBorder: '#AC3917',
+  /** 顶部灵动 Toast 浮层语义色（常规态 / 警示态均满足 WCAG AA ≥ 4.5:1） */
+  toastSurface: '#FAF7F0',
+  toastInk: '#201F1B',
+  toastBorder: 'rgba(32, 31, 27, 0.12)',
+  toastAccent: '#AC3917',
+  toastErrorBg: '#B22F24',
+  toastErrorInk: '#FFFFFF',
   onPrimary: '#FFFFFF',
   glassTint: 'rgba(252, 250, 245, 0.46)',
   glassSolid: '#FCFAF5',
@@ -92,6 +109,23 @@ export const darkPalette: Record<keyof typeof lightPalette, string> = {
   shimmer: '#232830',
   sheet: '#1B1F25',
   sheetButton: '#282D36',
+  /** 深色模态中性遮罩，层次分明且不发绿 */
+  scrimBackdrop: 'rgba(4, 6, 9, 0.62)',
+  /** 深色抽屉顶部拖拽把手 */
+  sheetHandle: '#464C58',
+  /** 深色弹层选项常态背景与细描边 */
+  sheetOptionBg: '#252A33',
+  sheetOptionBorder: '#343A45',
+  /** 深色弹层选项选中态背景与亮杏橙描边（与 colors.green 对比度 ≥ 6.8:1） */
+  sheetOptionSelectedBg: '#36251D',
+  sheetOptionSelectedBorder: '#FF9965',
+  /** 深色顶部灵动 Toast 浮层语义色（常规态 / 警示态均满足 WCAG AA ≥ 4.5:1） */
+  toastSurface: '#1D232D',
+  toastInk: '#F3EFE8',
+  toastBorder: 'rgba(255, 255, 255, 0.15)',
+  toastAccent: '#FF9965',
+  toastErrorBg: '#9E2C22',
+  toastErrorInk: '#FFFFFF',
   onPrimary: '#1A1410',
   glassTint: 'rgba(20, 24, 30, 0.62)',
   glassSolid: '#171C23',

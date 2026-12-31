@@ -47,6 +47,7 @@ import {
   Page,
   pageGutter,
   radii,
+  Segments,
   setThemeMode,
   SettingRow,
   useTheme,
@@ -330,12 +331,28 @@ export function Settings() {
               <Text style={s.caption}>{w.themeHint}</Text>
             </View>
           </View>
-          <ChoicePills
-            options={themeOptions}
-            value={mode}
-            onChange={handleThemeChange}
-            stretch
-          />
+          <View
+            style={{
+              backgroundColor: colors.paper,
+              borderRadius: radii.control,
+              borderCurve: 'continuous',
+              paddingVertical: 2,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: colors.line,
+            }}
+          >
+            <Segments
+              items={themeOptions.map((o) => o.label)}
+              active={Math.max(
+                0,
+                themeOptions.findIndex((o) => o.value === mode),
+              )}
+              select={(idx) => {
+                const chosen = themeOptions[idx]
+                if (chosen) handleThemeChange(chosen.value)
+              }}
+            />
+          </View>
         </Card>
       </View>
 
@@ -361,9 +378,11 @@ export function Settings() {
           <Button
             soft
             icon={Retry}
-            loading={liveStatus.refreshing}
+            loading={liveStatus.refreshing || videoCatalog.refreshing}
             label={
-              liveStatus.refreshing ? w.liveRefreshing : w.liveRefreshAction
+              liveStatus.refreshing || videoCatalog.refreshing
+                ? w.liveRefreshing
+                : w.liveRefreshAction
             }
             onPress={() => void handleRefreshLive()}
           />

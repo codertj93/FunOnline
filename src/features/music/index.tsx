@@ -53,6 +53,7 @@ import {
   Empty,
   HomeBar,
   Icon,
+  pageGutter,
   radii,
   SafeScreen,
   Segments,
@@ -70,6 +71,7 @@ import {
   Play,
   QueueIcon,
   Trash,
+  Wave,
 } from '@/ui/icons'
 import { SpringPressable } from '@/ui/Motion'
 import { dialog, toast } from '@/ui/Overlay'
@@ -108,6 +110,30 @@ const allSongs = [
   ...editionTracks,
   ...tracks.map((t) => t.id).filter((id) => !editionTracks.includes(id)),
 ]
+
+/**
+ * 乐库顶部推荐专辑标题自适应排版计算：
+ * iOS 真机下 Songti SC 缺少拉丁粗体字重，遇英文/长混排 Audius 曲名偶发回退字距漂移、基线裁切或撑破行高；
+ * 因此仅对简短纯中文曲名使用宋体，拉丁/混排与长标题统一切换系统无衬线并按字数阶梯收紧字号，
+ * 配合容器 flex:1 + minWidth:0 与 numberOfLines={2} 彻底消除偶发排版异常。
+ */
+export function computeFeaturedTitleMetrics(rawTitle: string): {
+  fontSize: number
+  lineHeight: number
+  useSerif: boolean
+} {
+  const clean = rawTitle.trim()
+  const len = Array.from(clean).length
+  const hasLatin = /[A-Za-z0-9]/.test(clean)
+  if (!hasLatin) {
+    return len <= 8
+      ? { fontSize: 22, lineHeight: 29, useSerif: true }
+      : { fontSize: 19, lineHeight: 25, useSerif: true }
+  }
+  if (len <= 14) return { fontSize: 20, lineHeight: 26, useSerif: false }
+  if (len <= 26) return { fontSize: 18, lineHeight: 24, useSerif: false }
+  return { fontSize: 16.5, lineHeight: 22, useSerif: false }
+}
 
 /** 推荐、曲库、本地音乐与最近收听保有独立滚动位置。支持双端本地音频导入、元数据编辑与无抖动切段。 */
 export function Music() {
@@ -149,7 +175,13 @@ export function Music() {
   const localIds = localTracks.map((t) => t.id)
   const liveIds = liveTracks.map((t) => t.id)
   const combinedSongs = Array.from(new Set([...localIds, ...liveIds, ...allSongs]))
-  const { fontScale } = usePane()
+  const { fontScale, usable } = usePane()
+  const innerWidth = Math.min(usable, 780) - pageGutter(usable) * 2
+  const heroStacked = usable < 350 || fontScale >= 1.3
+  const heroArtWidth = heroStacked
+    ? Math.min(204, Math.max(148, innerWidth - 32))
+    : Math.min(182, Math.max(134, Math.round((innerWidth - 32) * 0.44)))
+  const heroArtHeight = Math.round(heroArtWidth / 1.46)
   const title =
     activeEditions[issue]?.coverTitle ??
     editionCopy.covers[issue % editionCopy.covers.length]
@@ -526,57 +558,150 @@ export function Music() {
             ) : null}
           </View>
         ) : null}
-        {!tabSkeleton && tabIndex === 0 && featured ? (
-          <View style={{ gap: 16 }}>
-            <Tap
-              label={w.play + ' ' + featured.title}
-              style={[
-                ts.row,
-                {
-                  gap: 20,
-                  paddingVertical: 14,
-                  flexDirection: fontScale > 1.5 ? 'column' : 'row',
-                },
-              ]}
-              onPress={() => listen(activeEditionTracks, issue)}
-            >
-              <View style={{ width: '48%', maxWidth: 225 }}>
-                <RecordArtwork
-                  id={featured.id}
-                  src={trackCoverSource(featured)}
-                />
-              </View>
-              <View style={{ gap: 5, flexShrink: 1 }}>
-                <Text style={[ts.eyebrow, { color: colors.green }]}>
-                  {copy.issueNumber(issue)}
-                </Text>
-                <Text style={ts.feature}>{featured.title}</Text>
-                <Text style={ts.caption}>
-                  {copy.issue} · {title}
-                </Text>
-                <View style={[ts.row, { gap: 6, marginTop: 5 }]}>
-                  <Play active size={15} color={colors.green} />
+        {!tabSkeleton && tabIndex === 0 && featured ? (() => {
+          const heroMetrics = computeFeaturedTitleMetrics(featured.title)
+          const featuredActive = active?.id === featured.id && playing
+          const heroMeta = [
+            featured.artist ?? w.artist,
+            featured.seconds > 0 ? formatTrackTime(featured.seconds) : '',
+            title,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+          return (
+            <View style={{ gap: 16 }}>
+              <Card style={{ padding: 15 }}>
+                <SpringPressable
+                  label={w.play + ' ' + featured.title}
+                  haptic
+                  scaleTo={0.985}
+                  style={{
+                    flexDirection: heroStacked ? 'column' : 'row',
+                    alignItems: heroStacked ? 'flex-start' : 'center',
+                    gap: heroStacked ? 14 : 16,
+                  }}
+                  onPress={() => listen(activeEditionTracks, issue)}
+                >
+                  <View
+                    style={{
+                      width: heroArtWidth,
+                      height: heroArtHeight,
+                      flexShrink: 0,
+                      alignSelf: heroStacked ? 'center' : 'auto',
+                    }}
+                  >
+                    <RecordArtwork
+                      id={featured.id}
+                      src={trackCoverSource(featured)}
+                    />
+                  </View>
+                  <View
+                    style={{
+                      flex: heroStacked ? undefined : 1,
+                      width: heroStacked ? '100%' : undefined,
+                      minWidth: 0,
+                      gap: 6,
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      maxFontSizeMultiplier={1.25}
+                      style={[
+                        ts.eyebrow,
+                        { color: colors.green, flexShrink: 1 },
+                      ]}
+                    >
+                      {copy.issueNumber(issue)} · {copy.issue}
+                    </Text>
+                    <Text
+                      numberOfLines={2}
+                      ellipsizeMode="tail"
+                      maxFontSizeMultiplier={1.3}
+                      style={{
+                        fontFamily: heroMetrics.useSerif
+                          ? Platform.select({
+                              ios: 'Songti SC',
+                              android: 'serif',
+                            })
+                          : undefined,
+                        fontSize: heroMetrics.fontSize,
+                        lineHeight: heroMetrics.lineHeight,
+                        fontWeight: '700',
+                        letterSpacing: heroMetrics.useSerif ? -0.2 : -0.35,
+                        color: colors.ink,
+                        includeFontPadding: false,
+                      }}
+                    >
+                      {featured.title}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      maxFontSizeMultiplier={1.25}
+                      style={[
+                        ts.caption,
+                        { flexShrink: 1, fontVariant: ['tabular-nums'] },
+                      ]}
+                    >
+                      {heroMeta}
+                    </Text>
+                    <View
+                      style={[
+                        ts.row,
+                        {
+                          alignSelf: 'flex-start',
+                          gap: 6,
+                          marginTop: 4,
+                          minHeight: 36,
+                          paddingHorizontal: 14,
+                          borderRadius: radii.pill,
+                          backgroundColor: featuredActive
+                            ? colors.green
+                            : colors.soft,
+                        },
+                      ]}
+                    >
+                      {featuredActive ? (
+                        <Wave size={14} color={colors.onPrimary} />
+                      ) : (
+                        <Play active size={13} color={colors.green} />
+                      )}
+                      <Text
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={1.25}
+                        style={{
+                          fontSize: 13,
+                          lineHeight: 18,
+                          fontWeight: '700',
+                          color: featuredActive
+                            ? colors.onPrimary
+                            : colors.green,
+                        }}
+                      >
+                        {featuredActive ? w.now : w.play}
+                      </Text>
+                    </View>
+                  </View>
+                </SpringPressable>
+              </Card>
+              <View style={ts.spread}>
+                <Text style={ts.section}>{copy.collection}</Text>
+                <Tap
+                  label={copy.tabs[1]}
+                  onPress={() => pager.goTo(1)}
+                  style={[ts.row, { gap: 4, minHeight: 44 }]}
+                >
                   <Text style={[ts.label, { color: colors.green }]}>
-                    {w.play}
+                    {copy.all(combinedSongs.length)}
                   </Text>
-                </View>
+                  <ChevronRight size={16} color={colors.green} />
+                </Tap>
               </View>
-            </Tap>
-            <View style={ts.spread}>
-              <Text style={ts.section}>{copy.collection}</Text>
-              <Tap
-                label={copy.tabs[1]}
-                onPress={() => pager.goTo(1)}
-                style={[ts.row, { gap: 4, minHeight: 44 }]}
-              >
-                <Text style={[ts.label, { color: colors.green }]}>
-                  {copy.all(combinedSongs.length)}
-                </Text>
-                <ChevronRight size={16} color={colors.green} />
-              </Tap>
             </View>
-          </View>
-        ) : null}
+          )
+        })() : null}
         {!tabSkeleton && tabIndex === 3 && !history.length ? (
           <Empty icon={MusicNotes} title={copy.historyEmpty} />
         ) : null}

@@ -340,3 +340,33 @@ export function MusicSkeleton() {
     </View>
   )
 }
+
+/** 放映室（Cinema）专属骨架：2 张 16:9 宽银幕影片卡片与双行标题占位。 */
+export function CinemaSkeleton() {
+  const { usable: width } = usePane()
+  const side = pageGutter(width)
+  const inner = Math.min(width, 780) - side * 2
+  const coverHeight = Math.max(168, Math.round((inner * 9) / 16))
+
+  return (
+    <View
+      accessibilityRole="progressbar"
+      accessibilityLabel="正在加载放映片单"
+      style={{ gap: 16, paddingTop: 6 }}
+    >
+      {[0, 1].map((i) => (
+        <View key={i} style={{ gap: 10 }}>
+          <SkeletonBlock height={coverHeight} radius={radii.card} />
+          <View style={{ gap: 8, paddingHorizontal: 4 }}>
+            <SkeletonBlock width="84%" height={20} radius={6} />
+            <SkeletonBlock width="62%" height={14} radius={4} />
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <SkeletonBlock width={96} height={13} radius={4} />
+              <SkeletonBlock width={72} height={22} radius={11} />
+            </View>
+          </View>
+        </View>
+      ))}
+    </View>
+  )
+}

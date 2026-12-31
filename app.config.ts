@@ -19,7 +19,7 @@ const config: ExpoConfig = {
   ios: { bundleIdentifier: id },
   android: {
     package: id,
-    versionCode: 8,
+    versionCode: 9,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#F8EFDF',
@@ -88,7 +88,7 @@ const config: ExpoConfig = {
   ],
   extra: {
     variant,
-    androidBuild: 8,
+    androidBuild: 9,
     androidDownloadUrl: 'https://www.pgyer.com/suishenhuabao',
     eas: { projectId },
   },

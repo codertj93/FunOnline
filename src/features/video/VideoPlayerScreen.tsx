@@ -30,8 +30,11 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, {
   Easing,
+  FadeIn,
+  ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
@@ -73,7 +76,6 @@ import {
 import { Badge, Card, cinemaPalette, Icon, radii, s, Tap, useTheme } from '@/ui'
 import {
   ChevronLeft,
-  Close,
   ExternalLink,
   Film,
   Fit,
@@ -88,6 +90,7 @@ import {
   Volume,
   VolumeOff,
 } from '@/ui/icons'
+import { BottomSheet, SideDrawer, type SheetDismissHandle } from '@/ui/BottomSheet'
 import { tapLight, tapSelection } from '@/ui/haptics'
 import { EditorialLoader, SpringPressable } from '@/ui/Motion'
 import { toast } from '@/ui/Overlay'
@@ -179,7 +182,20 @@ const CinemaScrubber = memo(function CinemaScrubber({
   }, [applyDragAt, cancelDrag])
 
   const dragging = dragSec !== null
-  const thumbDiameter = dragging ? 18 : 13
+  const thumbScale = useSharedValue(1)
+  useEffect(() => {
+    thumbScale.set(
+      withSpring(dragging ? 1.42 : 1, {
+        duration: 170,
+        dampingRatio: 0.85,
+        reduceMotion: ReduceMotion.System,
+      }),
+    )
+  }, [dragging, thumbScale])
+  const thumbAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: thumbScale.get() }],
+  }))
+  const thumbDiameter = 13
 
   return (
     <View style={styles.scrubberRow}>
@@ -198,7 +214,7 @@ const CinemaScrubber = memo(function CinemaScrubber({
             <View style={[styles.bufferTrackFill, { width: `${bufferedPct}%` }]} />
             <View style={[styles.activeTrackFill, { width: `${activePct}%` }]} />
           </View>
-          <View
+          <Animated.View
             pointerEvents="none"
             style={[
               styles.thumbDot,
@@ -209,6 +225,7 @@ const CinemaScrubber = memo(function CinemaScrubber({
                 left: `${activePct}%`,
                 marginLeft: -thumbDiameter / 2,
               },
+              thumbAnimStyle,
             ]}
           />
         </View>
@@ -289,6 +306,7 @@ const RelatedVideoRow = memo(function RelatedVideoRow({
 type ScopedTimerKey =
   | 'hideControls'
   | 'hud'
+  | 'ripple'
   | 'autoNext'
   | 'settle'
   | 'enterRotate'
@@ -481,6 +499,10 @@ export function VideoPlayerScreen() {
   const [autoNext, setAutoNext] = useState(true)
   const [brightness, setBrightness] = useState(1)
   const [hudText, setHudText] = useState<string | null>(null)
+  const [seekRipple, setSeekRipple] = useState<{
+    side: 'left' | 'right'
+    seq: number
+  } | null>(null)
   const [slowBufferKey, setSlowBufferKey] = useState<string | null>(null)
   const [scrubPreview, setScrubPreview] = useState<{ target: number; delta: number } | null>(
     null,
@@ -863,6 +885,8 @@ export function VideoPlayerScreen() {
     showHud,
   ])
 
+  const menuDismissRef = useRef<SheetDismissHandle | null>(null)
+
   const handleOpenMenu = useCallback(
     (menu: 'speed' | 'quality') => {
       tapSelection()
@@ -878,32 +902,51 @@ export function VideoPlayerScreen() {
     scheduleAutoHide()
   }, [scheduleAutoHide])
 
+  const requestCloseMenu = useCallback(
+    (after?: () => void) => {
+      if (menuDismissRef.current) {
+        menuDismissRef.current(() => {
+          setActiveMenu(null)
+          after?.()
+          scheduleAutoHide()
+        })
+      } else {
+        setActiveMenu(null)
+        after?.()
+        scheduleAutoHide()
+      }
+    },
+    [scheduleAutoHide],
+  )
+
   const handleSelectSpeed = useCallback(
     (rate: number) => {
       tapSelection()
       setVideoPlaybackRate(rate)
-      setActiveMenu(null)
-      showHud(`${rate}x`)
-      revealControls()
+      requestCloseMenu(() => {
+        showHud(`${rate}x`)
+        revealControls()
+      })
     },
-    [showHud, revealControls],
+    [requestCloseMenu, showHud, revealControls],
   )
 
   const handleSelectQuality = useCallback(
     (nextIndex: number) => {
       tapSelection()
-      setActiveMenu(null)
       const chosen = streams[nextIndex]
-      if (!chosen) return
-      if (nextIndex === variantIndex) {
+      requestCloseMenu(() => {
+        if (!chosen) return
+        if (nextIndex === variantIndex) {
+          revealControls()
+          return
+        }
+        showHud(chosen.label)
+        void switchVideoVariant(nextIndex)
         revealControls()
-        return
-      }
-      showHud(chosen.label)
-      void switchVideoVariant(nextIndex)
-      revealControls()
+      })
     },
-    [streams, variantIndex, showHud, revealControls],
+    [streams, variantIndex, requestCloseMenu, showHud, revealControls],
   )
 
   const handleToggleFit = useCallback(() => {
@@ -974,10 +1017,12 @@ export function VideoPlayerScreen() {
       const ratio = widthPx > 0 ? x / widthPx : 0.5
       if (ratio < 0.3) {
         seekVideoBy(-10)
-        showHud('-10s')
+        setSeekRipple((prev) => ({ side: 'left', seq: (prev?.seq ?? 0) + 1 }))
+        ctrl.setTimer('ripple', () => setSeekRipple(null), 620)
       } else if (ratio > 0.7) {
         seekVideoBy(10)
-        showHud('+10s')
+        setSeekRipple((prev) => ({ side: 'right', seq: (prev?.seq ?? 0) + 1 }))
+        ctrl.setTimer('ripple', () => setSeekRipple(null), 620)
       } else {
         const curStatus = useVideoSession.getState().status
         toggleVideoPlayback()
@@ -985,7 +1030,7 @@ export function VideoPlayerScreen() {
       }
       revealControls()
     },
-    [effectiveLocked, showHud, revealControls],
+    [effectiveLocked, showHud, revealControls, ctrl],
   )
 
   const handleLongPressStart = useCallback(() => {
@@ -1160,7 +1205,7 @@ export function VideoPlayerScreen() {
 
   const handleBackPress = () => {
     if (activeMenu !== null) {
-      handleCloseMenu()
+      requestCloseMenu()
       return
     }
     if (isFullscreen || pendingTarget === 'landscape') {
@@ -1405,6 +1450,28 @@ export function VideoPlayerScreen() {
               ) : null}
             </View>
           </View>
+        ) : null}
+
+        {/* 双击左右快退 / 快进 10 秒方向性半圆水波提示 */}
+        {seekRipple ? (
+          <Animated.View
+            key={seekRipple.seq}
+            entering={FadeIn.duration(120).reduceMotion(ReduceMotion.System)}
+            pointerEvents="none"
+            style={[
+              styles.seekRippleWrap,
+              seekRipple.side === 'left'
+                ? styles.seekRippleLeft
+                : styles.seekRippleRight,
+            ]}
+          >
+            <Text style={styles.seekRippleArrows}>
+              {seekRipple.side === 'left' ? '«' : '»'}
+            </Text>
+            <Text style={styles.seekRippleText}>
+              {seekRipple.side === 'left' ? '-10s' : '+10s'}
+            </Text>
+          </Animated.View>
         ) : null}
 
         {/* 手势瞬时 HUD（快进/快退/倍速/音量/亮度/锁屏提示/拖动预览时间） */}
@@ -1816,48 +1883,23 @@ export function VideoPlayerScreen() {
         </ScrollView>
       </Animated.View>
 
-      {/* 倍速 / 清晰度弹出选择器：横屏贴右侧抽屉、竖屏贴底部影院面板，无需原生 Modal，零方向冲突 */}
+      {/* 倍速 / 清晰度弹出选择器：竖屏复用全站日夜自适应 BottomSheet，横屏使用沉浸暗幕 SideDrawer */}
       {activeMenu !== null ? (
-        <View style={styles.menuBackdropWrap}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={w.close}
-            onPress={handleCloseMenu}
-            style={StyleSheet.absoluteFill}
-          />
-          <View
-            style={
-              isFullscreen
-                ? [
-                    styles.landscapeMenuDrawer,
-                    {
-                      paddingTop: Math.max(landscapeInsets.top + 8, 20),
-                      paddingBottom: Math.max(landscapeInsets.bottom + 8, 20),
-                      paddingRight: Math.max(landscapeInsets.right, 20),
-                    },
-                  ]
-                : [
-                    styles.portraitMenuSheet,
-                    { paddingBottom: Math.max(portraitBottomInset + 16, 24) },
-                  ]
+        isFullscreen ? (
+          <SideDrawer
+            title={
+              activeMenu === 'speed' ? copy.speedSheetTitle : copy.qualitySheetTitle
             }
+            dismissRef={menuDismissRef}
+            onDismiss={handleCloseMenu}
+            insets={landscapeInsets}
+            zIndex={80}
           >
-            <View style={styles.menuHeader}>
-              <Text style={styles.menuTitle}>
-                {activeMenu === 'speed' ? copy.speedSheetTitle : copy.qualitySheetTitle}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={w.close}
-                onPress={handleCloseMenu}
-                style={styles.menuCloseBtn}
-              >
-                <Close size={18} color={cinemaPalette.muted} />
-              </Pressable>
-            </View>
-
             {activeMenu === 'speed' ? (
-              <View style={isFullscreen ? styles.menuListCol : styles.menuPillGrid}>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.menuListCol}
+              >
                 {VIDEO_PLAYBACK_RATES.map((rate) => {
                   const selected = playbackRate === rate
                   return (
@@ -1867,26 +1909,25 @@ export function VideoPlayerScreen() {
                       accessibilityState={{ selected }}
                       accessibilityLabel={`${rate}x`}
                       onPress={() => handleSelectSpeed(rate)}
-                      style={[
-                        isFullscreen ? styles.menuRowItem : styles.menuPillItem,
-                        selected && styles.menuItemSelected,
+                      style={({ pressed }) => [
+                        styles.drawerRowItem,
+                        selected && styles.drawerItemSelected,
+                        pressed && { opacity: 0.78 },
                       ]}
                     >
                       <Text
                         style={[
-                          styles.menuItemText,
-                          selected && styles.menuItemTextSelected,
+                          styles.drawerItemText,
+                          selected && styles.drawerItemTextSelected,
                         ]}
                       >
                         {rate === 1 ? `1.0x ${copy.speedNormal}` : `${rate}x`}
                       </Text>
-                      {isFullscreen && selected ? (
-                        <View style={styles.menuActiveDot} />
-                      ) : null}
+                      {selected ? <View style={styles.menuActiveDot} /> : null}
                     </Pressable>
                   )
                 })}
-              </View>
+              </ScrollView>
             ) : (
               <ScrollView
                 showsVerticalScrollIndicator={false}
@@ -1902,47 +1943,214 @@ export function VideoPlayerScreen() {
                         accessibilityState={{ selected }}
                         accessibilityLabel={stream.label}
                         onPress={() => handleSelectQuality(idx)}
-                        style={[
-                          styles.menuRowItem,
-                          selected && styles.menuItemSelected,
+                        style={({ pressed }) => [
+                          styles.drawerRowItem,
+                          selected && styles.drawerItemSelected,
+                          pressed && { opacity: 0.78 },
                         ]}
                       >
                         <View style={{ flex: 1, gap: 2 }}>
                           <Text
                             style={[
-                              styles.menuItemText,
-                              selected && styles.menuItemTextSelected,
+                              styles.drawerItemText,
+                              selected && styles.drawerItemTextSelected,
                             ]}
                           >
                             {stream.label}
                           </Text>
-                          <Text style={styles.menuItemSub}>
-                            {stream.contentType === 'hls' ? `${copy.hlsTag} · 自适应码率` : 'MP4 直连 · 稳定缓冲'}
+                          <Text style={styles.drawerItemSub}>
+                            {stream.contentType === 'hls'
+                              ? `${copy.hlsTag} · 自适应码率`
+                              : 'MP4 直连 · 稳定缓冲'}
                           </Text>
                         </View>
                         {selected ? (
-                          <Text style={styles.menuCurrentTag}>{copy.currentBadge}</Text>
+                          <Text style={styles.drawerCurrentTag}>
+                            {copy.currentBadge}
+                          </Text>
                         ) : null}
                       </Pressable>
                     )
                   })
                 ) : (
-                  <View style={[styles.menuRowItem, styles.menuItemSelected]}>
+                  <View style={[styles.drawerRowItem, styles.drawerItemSelected]}>
                     <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={[styles.menuItemText, styles.menuItemTextSelected]}>
+                      <Text
+                        style={[
+                          styles.drawerItemText,
+                          styles.drawerItemTextSelected,
+                        ]}
+                      >
                         {video.sourceKey === 'sample'
                           ? copy.offlineQualityLabel
                           : copy.defaultQualityLabel}
                       </Text>
-                      <Text style={styles.menuItemSub}>{copy.singleQualityHint}</Text>
+                      <Text style={styles.drawerItemSub}>
+                        {copy.singleQualityHint}
+                      </Text>
                     </View>
-                    <Text style={styles.menuCurrentTag}>{copy.currentBadge}</Text>
+                    <Text style={styles.drawerCurrentTag}>
+                      {copy.currentBadge}
+                    </Text>
                   </View>
                 )}
               </ScrollView>
             )}
-          </View>
-        </View>
+          </SideDrawer>
+        ) : (
+          <BottomSheet
+            title={
+              activeMenu === 'speed' ? copy.speedSheetTitle : copy.qualitySheetTitle
+            }
+            dismissRef={menuDismissRef}
+            onDismiss={handleCloseMenu}
+            maxHeight="62%"
+            zIndex={80}
+            bottomPadding={Math.max(portraitBottomInset + 14, 22)}
+            contentStyle={{ paddingHorizontal: 20, paddingTop: 6 }}
+          >
+            {activeMenu === 'speed' ? (
+              <View style={styles.menuPillGrid}>
+                {VIDEO_PLAYBACK_RATES.map((rate) => {
+                  const selected = playbackRate === rate
+                  return (
+                    <SpringPressable
+                      key={rate}
+                      label={`${rate}x`}
+                      selected={selected}
+                      onPress={() => handleSelectSpeed(rate)}
+                      scaleTo={0.96}
+                      style={[
+                        styles.portraitPillItem,
+                        {
+                          backgroundColor: selected
+                            ? colors.sheetOptionSelectedBg
+                            : colors.sheetOptionBg,
+                          borderColor: selected
+                            ? colors.sheetOptionSelectedBorder
+                            : colors.sheetOptionBorder,
+                          borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.portraitOptionText,
+                          { color: selected ? colors.green : colors.ink },
+                        ]}
+                      >
+                        {rate === 1 ? `1.0x ${copy.speedNormal}` : `${rate}x`}
+                      </Text>
+                    </SpringPressable>
+                  )
+                })}
+              </View>
+            ) : (
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={[styles.menuListCol, { paddingBottom: 4 }]}
+              >
+                {streams.length > 0 ? (
+                  streams.map((stream, idx) => {
+                    const selected = idx === variantIndex
+                    return (
+                      <SpringPressable
+                        key={`${stream.label}-${stream.url}`}
+                        label={stream.label}
+                        selected={selected}
+                        onPress={() => handleSelectQuality(idx)}
+                        scaleTo={0.985}
+                        style={[
+                          styles.portraitRowItem,
+                          {
+                            backgroundColor: selected
+                              ? colors.sheetOptionSelectedBg
+                              : colors.sheetOptionBg,
+                            borderColor: selected
+                              ? colors.sheetOptionSelectedBorder
+                              : colors.sheetOptionBorder,
+                            borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth,
+                          },
+                        ]}
+                      >
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text
+                            style={[
+                              styles.portraitOptionText,
+                              { color: selected ? colors.green : colors.ink },
+                            ]}
+                          >
+                            {stream.label}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.portraitOptionSub,
+                              { color: colors.muted },
+                            ]}
+                          >
+                            {stream.contentType === 'hls'
+                              ? `${copy.hlsTag} · 自适应码率`
+                              : 'MP4 直连 · 稳定缓冲'}
+                          </Text>
+                        </View>
+                        {selected ? (
+                          <Text
+                            style={[
+                              styles.portraitCurrentTag,
+                              { color: colors.green },
+                            ]}
+                          >
+                            {copy.currentBadge}
+                          </Text>
+                        ) : null}
+                      </SpringPressable>
+                    )
+                  })
+                ) : (
+                  <View
+                    style={[
+                      styles.portraitRowItem,
+                      {
+                        backgroundColor: colors.sheetOptionSelectedBg,
+                        borderColor: colors.sheetOptionSelectedBorder,
+                        borderWidth: 1.5,
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text
+                        style={[
+                          styles.portraitOptionText,
+                          { color: colors.green },
+                        ]}
+                      >
+                        {video.sourceKey === 'sample'
+                          ? copy.offlineQualityLabel
+                          : copy.defaultQualityLabel}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.portraitOptionSub,
+                          { color: colors.muted },
+                        ]}
+                      >
+                        {copy.singleQualityHint}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.portraitCurrentTag,
+                        { color: colors.green },
+                      ]}
+                    >
+                      {copy.currentBadge}
+                    </Text>
+                  </View>
+                )}
+              </ScrollView>
+            )}
+          </BottomSheet>
+        )
       ) : null}
     </View>
   )
@@ -2253,6 +2461,39 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+  seekRippleWrap: {
+    position: 'absolute',
+    top: '14%',
+    bottom: '14%',
+    width: '34%',
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    zIndex: 25,
+  },
+  seekRippleLeft: {
+    left: 0,
+    borderTopRightRadius: 120,
+    borderBottomRightRadius: 120,
+  },
+  seekRippleRight: {
+    right: 0,
+    borderTopLeftRadius: 120,
+    borderBottomLeftRadius: 120,
+  },
+  seekRippleArrows: {
+    color: cinemaPalette.accent,
+    fontSize: 24,
+    fontWeight: '700',
+    lineHeight: 26,
+  },
+  seekRippleText: {
+    color: cinemaPalette.ink,
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
   lockAnchor: {
     position: 'absolute',
     top: '44%',
@@ -2282,81 +2523,54 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
-  menuBackdropWrap: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    zIndex: 60,
-    backgroundColor: 'rgba(5, 7, 11, 0.48)',
-    justifyContent: 'flex-end',
-  },
-  portraitMenuSheet: {
-    backgroundColor: '#131822',
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    gap: 14,
-    maxHeight: '58%',
-  },
-  landscapeMenuDrawer: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    width: 248,
-    backgroundColor: 'rgba(15, 20, 29, 0.94)',
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
-    paddingLeft: 18,
-    gap: 12,
-  },
-  menuHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  menuTitle: {
-    color: cinemaPalette.ink,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  menuCloseBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-  },
   menuPillGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 10,
   },
-  menuPillItem: {
-    minHeight: 44,
-    minWidth: 88,
+  portraitPillItem: {
+    minHeight: 46,
+    minWidth: 92,
+    flexGrow: 1,
     paddingHorizontal: 14,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.07)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderRadius: radii.chip,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  portraitRowItem: {
+    minHeight: 54,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: radii.control,
+    borderCurve: 'continuous',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  portraitOptionText: {
+    fontSize: 15,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  portraitOptionSub: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  portraitCurrentTag: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   menuListCol: {
     gap: 8,
   },
-  menuRowItem: {
+  drawerRowItem: {
     minHeight: 48,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: 12,
+    borderRadius: radii.chip,
+    borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255, 255, 255, 0.1)',
@@ -2365,24 +2579,24 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  menuItemSelected: {
+  drawerItemSelected: {
     backgroundColor: 'rgba(255, 138, 76, 0.16)',
     borderColor: cinemaPalette.accent,
   },
-  menuItemText: {
+  drawerItemText: {
     color: cinemaPalette.ink,
     fontSize: 14,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
-  menuItemTextSelected: {
+  drawerItemTextSelected: {
     color: cinemaPalette.accent,
   },
-  menuItemSub: {
+  drawerItemSub: {
     color: cinemaPalette.muted,
     fontSize: 12,
   },
-  menuCurrentTag: {
+  drawerCurrentTag: {
     color: cinemaPalette.accent,
     fontSize: 12,
     fontWeight: '700',

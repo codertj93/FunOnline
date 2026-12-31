@@ -41,6 +41,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { Image } from 'expo-image'
 import { LinearGradient } from 'expo-linear-gradient'
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Close,
@@ -181,7 +182,26 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
   // 默认按原图比例完整展示（contain），点按底栏标题可切换铺满屏幕（cover）
   const [fit, setFit] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [savedPhotoId, setSavedPhotoId] = useState<string | null>(null)
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [zoomed, setZoomed] = useState(false)
+  const chromeProgress = useSharedValue(1)
+
+  useEffect(() => {
+    chromeProgress.set(
+      withTiming(shown ? 1 : 0, {
+        duration: 200,
+      }),
+    )
+  }, [shown, chromeProgress])
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== undefined) {
+        clearTimeout(savedTimerRef.current)
+      }
+    }
+  }, [])
   const { width, height, frame, split } = usePane(true)
   const insets = useSafeAreaInsets()
   const saveTaskRef = useRef<AbortController | null>(null)
@@ -286,8 +306,16 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
       ],
     }
   })
-  const topSlide = useAnimatedStyle(() => ({ transform: [{ translateY: -dragY.get() * 2 }] }))
-  const bottomSlide = useAnimatedStyle(() => ({ transform: [{ translateY: dragY.get() * 2 }] }))
+  const topSlide = useAnimatedStyle(() => ({
+    transform: [
+      { translateY: -dragY.get() * 2 - (1 - chromeProgress.get()) * 110 },
+    ],
+  }))
+  const bottomSlide = useAnimatedStyle(() => ({
+    transform: [
+      { translateY: dragY.get() * 2 + (1 - chromeProgress.get()) * 180 },
+    ],
+  }))
 
   // 所有手势运行期状态均存放在 SharedValue，避免切页时重建原生手势识别器
   const widthSV = useSharedValue(width)
@@ -747,6 +775,16 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
       timeout: w.saveTimeout,
       unsupported: w.saveUnsupported,
     }
+    if (result === 'saved' && attached) {
+      setSavedPhotoId(item.id)
+      if (savedTimerRef.current !== undefined) {
+        clearTimeout(savedTimerRef.current)
+      }
+      savedTimerRef.current = setTimeout(() => {
+        savedTimerRef.current = undefined
+        setSavedPhotoId(null)
+      }, 1300)
+    }
     toast.show({
       title: toastTitle[result],
       tone:
@@ -814,9 +852,9 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
             </Animated.View>
           </Animated.View>
         </GestureDetector>
-        {shown && ready && !leaving && (
+        {ready && !leaving && (
           <View
-            pointerEvents="box-none"
+            pointerEvents={shown ? 'box-none' : 'none'}
             style={[
               StyleSheet.absoluteFill,
               { zIndex: 10, elevation: 10, justifyContent: 'space-between' },
@@ -865,6 +903,15 @@ function GalleryViewer({ id, token, list }: { id: string; token: unknown; list: 
                         <EditorialLoader size={18} color={c.lime} />
                       </LiquidSurface>
                     </SpringPressable>
+                  ) : savedPhotoId === item.id ? (
+                    <Icon
+                      icon={Check}
+                      surface
+                      dark
+                      label={w.saved}
+                      color={c.lime}
+                      onPress={() => void store()}
+                    />
                   ) : (
                     <Icon
                       icon={Download}

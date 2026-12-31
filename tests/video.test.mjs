@@ -1165,3 +1165,22 @@ test('V26 · 防死循环与零阻塞结构守卫：单调硬上限、原生单�
   assert.match(transportSrc, /DefaultLoadErrorHandlingPolicy\(1\)/)
   assert.match(transportSrc, /host \?: call\.request\(\)\.url\.host/)
 })
+
+test('V27 · 单条续播移除（removeVideoResume）：精确清除目标记录且不影响其余续播', async () => {
+  const {
+    clearVideoResumes,
+    getVideoResume,
+    removeVideoResume,
+    saveVideoResume,
+  } = await import('../src/data/videoSources.ts')
+  clearVideoResumes()
+  saveVideoResume('vid_alpha', 42, 180)
+  saveVideoResume('vid_beta', 95, 240)
+  assert.equal(getVideoResume('vid_alpha'), 42)
+  assert.equal(getVideoResume('vid_beta'), 95)
+
+  assert.equal(removeVideoResume('vid_alpha'), true)
+  assert.equal(getVideoResume('vid_alpha'), 0)
+  assert.equal(getVideoResume('vid_beta'), 95)
+  clearVideoResumes()
+})

@@ -1395,6 +1395,20 @@ export function getVideoResume(id: string): number {
   return hit ? hit.positionSec : 0
 }
 
+/** 从「继续观看」中移除单条视频续播记录（保留其他续播与全部收藏）。 */
+export function removeVideoResume(id: string): boolean {
+  if (!id) return false
+  const prev = useVideoCatalog.getState().resumes
+  const next = prev.filter((item) => item.id !== id)
+  if (next.length === prev.length) return true
+  if (!writeJsonPref(VIDEO_RESUME_KEY, next)) {
+    recordFault('videoCache')
+    return false
+  }
+  useVideoCatalog.setState({ resumes: next })
+  return true
+}
+
 /** 记录实际起播的视频观看足迹（重复观看置顶，最多保留 30 条，仅存公开展示快照）。 */
 export function recordVideoWatch(video: CatalogVideo): boolean {
   if (!video?.id) return false

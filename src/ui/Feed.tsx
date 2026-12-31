@@ -5,12 +5,13 @@
  * FeedList 供 TabPager 内各分页独立挂载并各自保留原生滚动位置，Feed 提供单页虚拟化骨架。
  */
 import { usePane } from '@/ui/Window'
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { FlatList, RefreshControl, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { useScrollToTop } from 'expo-router'
+import { usePathname, useScrollToTop } from 'expo-router'
 import { useFloatingClearance } from './Glass'
 import { restoreRow } from './adaptive'
+import { rootTabNameFromPath, useTabReselect } from './tabEvents'
 import { pageGutter, useTheme } from './theme'
 
 export type FeedProps<T> = {
@@ -107,6 +108,12 @@ export function FeedList<T>({
 
   const activeTopRef = useRef<FlatList<T>>(null)
   useScrollToTop(scrollToTop ? ref : activeTopRef)
+  const pathname = usePathname()
+  const rootTab = rootTabNameFromPath(pathname)
+  const handleTabReselect = useCallback(() => {
+    ref.current?.scrollToOffset({ offset: 0, animated: true })
+  }, [])
+  useTabReselect(rootTab, handleTabReselect, Boolean(scrollToTop && rootTab))
 
   return (
     <FlatList

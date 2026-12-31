@@ -239,7 +239,15 @@ export function Library() {
                 }}
               />
             )}
-            <Text style={[s.label, { fontSize: compactHeader ? 16 : 20 }]}>
+            <Text
+              style={[
+                s.label,
+                {
+                  fontSize: compactHeader ? 16 : 20,
+                  fontVariant: ['tabular-nums'],
+                },
+              ]}
+            >
               {group.count}
             </Text>
             <Text style={s.caption}>{group.label}</Text>
