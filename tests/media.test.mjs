@@ -195,6 +195,8 @@ registerHooks({
     if (name === './library' && context.parentURL?.endsWith('/storage.ts')) name = '@/data/library'
     if (name === '@/platform/diagnostics')
       return { shortCircuit: true, url: new URL('../src/platform/diagnostics.ts', import.meta.url).href }
+    if (name === '@/platform/mediaCoordinator')
+      return { shortCircuit: true, url: new URL('../src/platform/mediaCoordinator.ts', import.meta.url).href }
     if (name === '@/data/scenarios')
       return {
         shortCircuit: true,

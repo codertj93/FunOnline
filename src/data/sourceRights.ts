@@ -9,6 +9,10 @@ export type LiveSourceKey =
   | 'sspai'
   | 'hitokoto'
   | 'audius'
+  | 'nasa'
+  | 'blender'
+  | 'peertube'
+  | 'sepiasearch'
 
 export type SourceRightEntry = {
   /** 数据源中文展示名称 */
@@ -89,6 +93,42 @@ export const SOURCE_RIGHTS: Readonly<Record<LiveSourceKey, Readonly<SourceRightE
   }),
   audius: Object.freeze({
     label: 'Audius 开放音乐',
+    preview: true,
+    save: false,
+    stream: true,
+    background: false,
+    withdrawable: true,
+    verified: false,
+  }),
+  nasa: Object.freeze({
+    label: 'NASA 开放影像馆',
+    preview: true,
+    save: false,
+    stream: true,
+    background: false,
+    withdrawable: true,
+    verified: true,
+  }),
+  blender: Object.freeze({
+    label: 'Blender 开源动画馆',
+    preview: true,
+    save: false,
+    stream: true,
+    background: false,
+    withdrawable: true,
+    verified: false,
+  }),
+  peertube: Object.freeze({
+    label: 'PeerTube 开放短片',
+    preview: true,
+    save: false,
+    stream: true,
+    background: false,
+    withdrawable: true,
+    verified: false,
+  }),
+  sepiasearch: Object.freeze({
+    label: 'SepiaSearch 开放索引',
     preview: true,
     save: false,
     stream: true,

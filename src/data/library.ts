@@ -142,6 +142,10 @@ export type PreferenceKey =
   | 'liveCache'
   | 'remoteSnapshots'
   | 'contentPrefs'
+  | 'videoCache'
+  | 'videoResume'
+  | 'videoFavorites'
+  | 'videoHistory'
 
 export function value(key: PreferenceKey) {
   if (key === 'session') {

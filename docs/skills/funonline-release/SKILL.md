@@ -13,3 +13,7 @@ description: 在 FunOnline 做合并前审查、候选构建、灰度评审或�
 6. 本地 APK 产物保留规范：每次通过 `scripts/dev/打包Android安装包.command` 或等效流程打包新 APK 成功后，必须删除 `dist/apk/` 中的旧 APK，本地最多只保留最新 1 份 APK，禁止旧包长期堆积占用空间或引发误分发。
 7. 每次提交前及推送前均执行 `python3 scripts/verify_distribution.py`。核对客户端输入摘要、唯一预览 APK 的 SHA-256、包内版本、本地分发回执与蒲公英公开页的当前版本标识，以及 README 下载行。版本相同不能替代文件校验。任一不符、未分发或无法核实时禁止提交与推送。
 8. 客户端有变更时经授权依次执行以下操作。对齐并递增已分发的 `versionCode` 和 `androidBuild`，打包、验证独立启动与覆盖安装，以 `python3 scripts/publish_pgyer.py --publish "更新说明"` 上传至原蒲公英应用。API Key 只从本机登录钥匙串读取，禁止输出、记录或提交。复核后台回执与公开下载页后同步 README 版本、包体和日期，执行全量门禁再提交。单独核实推送授权。仅文档等未改变构建输入的改动仍须核验，可复用已验证的分发包。禁止依据本规范自动上传或推送。
+9. 磁盘缓存清理红线与 iOS 编译就绪门禁：发版后清理冗余构建缓存时，**严禁以破坏 iOS Xcode 可编译性为代价换取磁盘空间**。
+   - **允许直接清理的临时产物**：`android/app/build`、`android/.gradle`、`node_modules/**/android/{build,.cxx}`、`dist/apk/` 中的历史旧 APK（保留最新 1 份）、以及确认不再需要时清理 Xcode `~/Library/Developer/Xcode/DerivedData/app-*`。
+   - **严禁裸删的 iOS 关键目录**：`ios/build/generated/`、`ios/build/rncore-facades/`、`ios/Pods/`。若确需清理 `ios/build` 下的临时中间目录（如 `ios/build/Pods.build`、`ios/build/Release-iphoneos`），仅可定向删除编译中间产物，或清理后**必须立即执行 `cd ios && pod install`**。
+   - **清理后必做双端复核**：每次缓存清理或发版收尾结束前，必须核查 `ios/build/rncore-facades/React-RCTFabric/RCTFabricComponentsPlugins.h` 与 `ios/build/generated/ios/ReactCodegen/` 存在且 `ios/Pods/Headers/Public/React-RCTFabric/React/RCTFabricComponentsPlugins.h` 软链指向非空；若触碰过 `ios/` 或原生依赖，必须实跑 `xcodebuild` 确认 iOS 工程零编译报错，保证开发者随时连接数据线即可真机调试。

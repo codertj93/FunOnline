@@ -11,6 +11,12 @@
  */
 import { subscribeSourceRights } from '@/data/sourceRights'
 import { recordFault } from '@/platform/diagnostics'
+import {
+  claimMediaFocus,
+  currentMediaOwner,
+  registerMediaOwner,
+  releaseMediaFocus,
+} from '@/platform/mediaCoordinator'
 import { Asset } from 'expo-asset'
 import { AppState, Platform } from 'react-native'
 import type { AudioPlayer } from 'expo-audio'
@@ -174,11 +180,44 @@ function dispose() {
 /** 中断与退后台都先使旧代次失效。回前台或退出演练时，必须由用户重新播放。 */
 function interrupt() {
   dispose()
+  releaseMediaFocus('audio')
   set({ playing: false, loading: false })
   checkpoint()
 }
 
 export function mountPlayer() {
+  // 响应视频播放引擎的媒体焦点抢占：无条件立即暂停音频并中止在途加载（覆盖 p.play() 后 0~250ms 窗口），绝不与视频双轨串音（L3）
+  const unregisterMedia = registerMediaOwner('audio', () => {
+    const state = get()
+    let enginePlaying = false
+    if (engine) {
+      try {
+        enginePlaying = Boolean(engine.playing)
+      } catch {
+        enginePlaying = false
+      }
+    }
+    const wasActive = state.playing || state.loading || enginePlaying
+    if (state.loading) {
+      dispose()
+    } else if (engine) {
+      try {
+        engine.pause()
+      } catch {
+        recordFault('audioSession')
+      }
+      try {
+        if (Platform.OS !== 'android') engine.setActiveForLockScreen(false)
+      } catch {
+        recordFault('audioSession')
+      }
+    }
+    if (wasActive) {
+      set({ playing: false, loading: false })
+      checkpoint()
+    }
+    return state.playing || enginePlaying
+  })
   // 撤回后保留其他队列项，当前曲失效时只切换指针，不能自动起播下一首。
   const unsubscribeRights = subscribeSourceRights((source, disabled) => {
     if (!disabled || source !== 'audius') return
@@ -202,9 +241,11 @@ export function mountPlayer() {
     if (!foreground) interrupt()
   })
   return () => {
+    unregisterMedia()
     unsubscribeRights()
     unsubscribe()
     sub.remove()
+    releaseMediaFocus('audio')
     set({ playing: false, loading: false })
     checkpoint()
     dispose()
@@ -303,6 +344,9 @@ async function start(position = 0, failedCount = 0) {
   checkpoint()
   if (!foreground) return
 
+  // 入口即刻抢占媒体焦点，第一时间暂停正在播放或正在解析中的视频，避免等待网络解析期间双轨并行
+  claimMediaFocus('audio')
+
   // 入口即启动端到端总超时预算，覆盖 loadAudio / resolveTrackSource / setAudioModeAsync / setIsAudioActiveAsync 与首帧就绪
   deadline = setTimeout(() => {
     if (token === generation && get().loading) {
@@ -318,6 +362,7 @@ async function start(position = 0, failedCount = 0) {
       resolveTrackSource(t),
     ])
     if (token !== generation || !foreground) return
+    claimMediaFocus('audio')
     await audio.setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: false,
@@ -347,7 +392,17 @@ async function start(position = 0, failedCount = 0) {
         if (length) set({ duration: length })
         if (position && (!length || position < length)) await p.seekTo(position)
         else if (position) set({ position: 0 })
-        if (token !== generation || !foreground) return
+        if (token !== generation || !foreground || currentMediaOwner() === 'video') {
+          try {
+            p.pause()
+          } catch {
+            /* ignore */
+          }
+          clearTimeout(deadline)
+          deadline = undefined
+          set({ loading: false, playing: false })
+          return
+        }
         // Android 端需配置 enableBackgroundPlayback: true 才能启动锁屏前台服务，样本期仅在 iOS 启用前台锁屏元数据
         if (Platform.OS !== 'android') {
           p.setActiveForLockScreen(true, {
@@ -367,6 +422,17 @@ async function start(position = 0, failedCount = 0) {
     }
     p.addListener('playbackStatusUpdate', (status) => {
       if (token !== generation) return
+      // 硬互斥兜底：若此时媒体焦点已归属视频，任何迟到的原生音频播放事件都必须立即压停，严禁音视频双轨同播
+      if (status.playing && currentMediaOwner() === 'video') {
+        try {
+          p.pause()
+        } catch {
+          /* ignore */
+        }
+        set({ playing: false, loading: false })
+        checkpoint()
+        return
+      }
       // 原生加载或播放失败时 isLoaded 通常为 false，必须优先于 !isLoaded 拦截以即时熔断。
       if (status.error || status.playbackState === 'failed') {
         recordFault('audioSession')
@@ -586,6 +652,7 @@ export function toggle() {
     } catch {
       recordFault('audioSession')
     }
+    releaseMediaFocus('audio')
     // iOS 原生 pause() 不会主动派发一次状态事件，立即同步暂停态避免按钮滞留或再次点按误判。
     set({ playing: false })
     checkpoint()
@@ -601,6 +668,7 @@ export function toggle() {
     return
   }
   try {
+    claimMediaFocus('audio')
     resumeSequence++
     engine.play()
   } catch {
@@ -611,6 +679,7 @@ export function toggle() {
 /** 主动关闭首页迷你播放条：立即停止播放并释放音频实例，同时持久化隐藏态直至用户再次播放。 */
 export function dismiss() {
   dispose()
+  releaseMediaFocus('audio')
   set({ playing: false, loading: false, errorKind: null, dismissed: true })
   checkpoint()
 }

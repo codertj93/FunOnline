@@ -5,6 +5,7 @@
  * 不含任何未授权线上源或生产密钥。
  */
 import { popCatalog } from './pop'
+import { buildOfflineSampleVideos, registerOfflineSampleVideos } from './videoSources'
 import { useQuery } from '@tanstack/react-query'
 export const art: number[] = [
   require('../../assets/mock/images/0.jpg'),
@@ -117,28 +118,28 @@ const samples = [
     title: '城市夜航',
     pic: 4,
     seconds: 36,
-    file: require('../../assets/mock/audio/0.wav'),
+    file: require('../../assets/mock/audio/samples/0.m4a'),
   },
   {
     id: 'sun',
     title: '落日频率',
     pic: 3,
     seconds: 36,
-    file: require('../../assets/mock/audio/1.wav'),
+    file: require('../../assets/mock/audio/samples/1.m4a'),
   },
   {
     id: 'tide',
     title: '潮汐时刻',
     pic: 2,
     seconds: 36,
-    file: require('../../assets/mock/audio/2.wav'),
+    file: require('../../assets/mock/audio/samples/2.m4a'),
   },
   {
     id: 'mist',
     title: '雾中漫步',
     pic: 0,
     seconds: 36,
-    file: require('../../assets/mock/audio/3.wav'),
+    file: require('../../assets/mock/audio/samples/3.m4a'),
   },
 ]
 // Metro 需要静态资源路径。由曲目 ID 约束映射，漏打包任何一首都应在类型检查时失败。
@@ -167,6 +168,11 @@ export const lists = samples.map((t, i) => ({
   genre: ['电子', '轻节拍', '氛围', '极简'][i],
   ids: [0, 1, 2].map((j) => samples[(i + j) % samples.length].id),
 }))
+/** 离线内置画报演示片资源（经 Metro 静态引用，确保断网/冷启亦可 100% 体验视频播放器）。 */
+export const sampleVideoAsset: number = require('../../assets/mock/video/horizon.mp4')
+export const sampleVideos = buildOfflineSampleVideos(sampleVideoAsset)
+registerOfflineSampleVideos(sampleVideos)
+
 export const catalog = { photos, articles, lists }
 export function useCatalog<K extends keyof typeof catalog>(kind: K) {
   return useQuery<(typeof catalog)[K]>({

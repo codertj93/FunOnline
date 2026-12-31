@@ -4,9 +4,9 @@
 
 # 随身画报 · FunOnline
 
-**每期画报串联一张照片、一篇文章与一首配乐——横滑换期，边听边读。**
+**融合高清画报、精选阅读、独立放映、乐库伴听的跨端数字生活空间。**
 
-`v0.1.0` · `iOS / Android` · `Expo SDK 58` · `React Native 0.88.2` · `TypeScript Strict`
+`iOS / Android` · `Expo SDK 58` · `React Native 0.88.2` · `TypeScript Strict`
 
 [下载体验](#下载体验) · [应用预览](#应用预览) · [快速开始](#快速开始) · [测试与验收](#测试与验收) · [项目文档](#项目文档)
 
@@ -19,28 +19,30 @@
 
 | Android 预览版 | 版本与安装 |
 | :---: | :--- |
-| <img src="docs/screenshots/android-download-qr.png" width="150" height="150" alt="Android 预览版蒲公英下载二维码" /> | [蒲公英下载](https://www.pgyer.com/suishenhuabao) · **v0.1.0 Build 5** · 45.4 MB · 2026-12-27<br />`app.funonline.preview` · `arm64-v8a` · 独立运行，无需 Metro。iOS 请使用本地开发构建。 |
+| <img src="docs/screenshots/android-download-qr.png" width="150" height="150" alt="Android 预览版蒲公英下载二维码" /> | [蒲公英下载](https://www.pgyer.com/suishenhuabao) · **v0.1.0 Build 8** · 41.7 MB · 2026-12-31<br />`app.funonline.preview` · `arm64-v8a` · 独立运行，无需 Metro。iOS 请使用本地开发构建。 |
 
-Build 5 归档文件为 `FunOnline-preview-20261227-1656-86fd8f6.apk` · `versionCode 5` · 47,598,766 字节 · SHA-256 `2295c8d728ed406f91719fd2982f0f003d3c44d14c90e26902360640007854ef`。
+Build 8 归档文件为 `FunOnline-preview-20261231-1024-ef3c9a4.apk` · `versionCode 8` · 43,744,933 字节 · SHA-256 `5ad63bc2b8080dcf09962c6bdfa606a10e396c0a8af5e04e79ec2a56f5999454`。
 
-上表为 [Build 5 分发记录](docs/qa/19-全范围优化与验证.md)，当前源码与下载版本需在提交前分别核验。
+历史版本见 [Build 5 分发记录](docs/qa/19-全范围优化与验证.md)，当前源码与线上下载版本已通过 `scripts/verify_distribution.py` 双向核验。
 
 ## 应用预览
 
-iPhone 17e · iOS 26.5 模拟器 · 2026-12-26
+iPhone 17 · iOS 26.5 模拟器 · 2026-12-30
 
-| 画报 | 壁纸预览 | 阅读列表 |
+| 画报首页 | 壁纸库 | 阅读频道 |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/current/cover.jpg" width="220" alt="画报封面与本期配乐" /> | <img src="docs/screenshots/current/preview.jpg" width="220" alt="壁纸全屏预览" /> | <img src="docs/screenshots/current/reading.jpg" width="220" alt="阅读频道与文章标题" /> |
-| **文章摘要** | **最近浏览** | **最近收听** |
-| <img src="docs/screenshots/current/article.jpg" width="220" alt="少数派摘要与独立的原文入口" /> | <img src="docs/screenshots/current/browsing.jpg" width="220" alt="重启后的文章和壁纸足迹" /> | <img src="docs/screenshots/current/listening.jpg" width="220" alt="重启后的收听记录与暂停状态" /> |
+| <img src="docs/screenshots/current/cover.jpg" width="220" alt="画报封面、本期伴读与五栏悬浮底栏" /> | <img src="docs/screenshots/current/gallery.jpg" width="220" alt="高清壁纸库与分类浏览" /> | <img src="docs/screenshots/current/reading.jpg" width="220" alt="阅读频道与中文图文聚合" /> |
+| **放映主模块** | **影院视频播放器** | **我的（四类收藏与三栏足迹）** |
+| <img src="docs/screenshots/current/cinema.jpg" width="220" alt="放映独立主模块、六频道分页与继续观看" /> | <img src="docs/screenshots/current/video.jpg" width="220" alt="影院视频播放页、自定义进度条与更多放映" /> | <img src="docs/screenshots/current/library.jpg" width="220" alt="四类收藏汇总与浏览收听观看三栏足迹" /> |
 
 <details>
-<summary>乐库、播放器与队列</summary>
+<summary>更多界面（乐库、黑胶播放器、壁纸预览、队列与设置）</summary>
 
-| 乐库推荐 | 黑胶播放器 | 播放队列 |
+| 乐库推荐 | 黑胶播放器 | 设置与开放数据源 |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/current/music.jpg" width="220" alt="推荐与曲目列表" /> | <img src="docs/screenshots/current/player.jpg" width="220" alt="黑胶播放器暂停状态" /> | <img src="docs/screenshots/current/queue.jpg" width="220" alt="半屏播放队列" /> |
+| <img src="docs/screenshots/current/music.jpg" width="220" alt="乐库推荐与在线曲目列表" /> | <img src="docs/screenshots/current/player.jpg" width="220" alt="黑胶播放器" /> | <img src="docs/screenshots/current/settings.jpg" width="220" alt="外观主题与实时开放数据源状态" /> |
+| **壁纸预览** | **文章摘要** | **播放队列** |
+| <img src="docs/screenshots/current/preview.jpg" width="220" alt="壁纸全屏缩放预览" /> | <img src="docs/screenshots/current/article.jpg" width="220" alt="少数派摘要与独立的原文入口" /> | <img src="docs/screenshots/current/queue.jpg" width="220" alt="半屏播放队列" /> |
 
 </details>
 
@@ -56,15 +58,16 @@ iPhone 17e · iOS 26.5 模拟器 · 2026-12-26
 
 | 入口 | 核心体验 |
 | :--- | :--- |
-| **画报与壁纸库** | 晨、午、晚、夜四个时段编排画报，横滑换期，下拉刷新。壁纸库支持分类、排序、搜索和连续缩放预览。仅允许保存的作品提供存图，下载时可取消，交给相册后等待系统回执。预览构建禁存未核验的远端原图。 |
+| **画报与壁纸库** | 晨、午、晚、夜四个时段编排画报，纯粹聚焦「一图 · 一文 · 一曲」，横滑换期，下拉刷新，顶栏独立胶囊直达壁纸库。壁纸库支持分类、排序、搜索与原比例默认进入的丝滑缩放预览（支持邻图预解码与跟手翻页）。仅允许保存的作品提供存图，下载时可取消，交给相册后等待系统回执。预览构建禁存未核验的远端原图。 |
+| **放映（独立主模块）** | 独立一级导航入口（`/cinema`），与阅读、乐库统一采用原生 6 频道水平分页（全部/动画/宇宙/自然/音乐/创意），支持全网开放影像检索（带并发中止防串结果）、「继续观看」快捷条、流清单静默预解析与下拉刷新轮换；播放器基于 `expo-video`（iOS AVPlayer / Android Media3 ExoPlayer）单实例六层架构，支持真系统横竖屏平滑无缝切换（上下工具栏稳态原地淡入零跳动，手机退出全屏严防横屏残留）、倍速与清晰度弹出选项面板（竖屏底抽屉 / 横屏右侧抽屉）、原生直连流播与卡顿风暴熔断、非阻塞释放、自定义点按拖拽进度条、长按 2.0x 倍速、左侧亮度/右侧音量/横向寻址手势、锁屏防误触、自动连播、断点续播与音视频硬互斥。 |
 | **阅读与随笔** | 精选、摄影、随笔与我的随笔四个频道。聚合三路中文 RSS 和一言短笺。文章保留署名、分段与原文入口，纸色可跟随应用或手选素白、暖纸、夜读。个人随笔支持相册和拍照选封面，独立新稿可保留，放弃前需确认。 |
 | **乐库** | 推荐、全部曲目、本地音乐与最近播放共享一个播放器。支持公开流播、文件与目录导入、内嵌封面解析、三种播放模式和队列内撤销。 |
-| **我的** | 收藏按壁纸、文章、音乐分类，移除后可在标题栏撤销。打开壁纸预览或文章才记浏览，音频实际播放才记收听。两栏分别保留最近 30 条，重复访问置顶，重启后恢复。 |
-| **设置** | 切换外观、内容偏好与阅读字号，刷新在线内容，管理图片缓存和检查 Android 更新。在「阅读与记录」中可清空最近记录，保留收藏与当前播放。 |
+| **我的** | 收藏按壁纸、文章、音乐、短片四类汇总并纳入顶部画册轮播，移除后均可在标题栏 5 秒撤销。打开壁纸预览或文章记「最近浏览」，音频实际播放记「最近收听」，短片实际起播记「最近观看」。三栏各自保留最近 30 条，重复访问置顶，重启后恢复。 |
+| **设置** | 切换外观、内容偏好与阅读字号，刷新在线内容，管理图片与视频播放缓存，并检查 Android 更新。在「阅读与记录」中可清空最近记录，保留收藏与当前播放。 |
 
 ### 产品与隐私边界
 
-- **跨栏连续、永不抢播**：换期、切分页、返回或打开队列均不会打断或替换正在播放的曲目；音频中断时画报与阅读页均可手动重试；冷启仅恢复暂停态快照，不自动外放。
+- **跨栏连续与音视频硬互斥**：换期、切分页、返回或打开队列均不会打断或替换正在播放的曲目；视频与音乐保持严格全局硬互斥（打开视频即刻同步中止/暂停音乐，音乐起播即刻中止/暂停视频，绝不同播）；冷启仅恢复暂停态快照，不自动外放。
 - **最小权限原则**：壁纸存图在 iOS 仅申请写入权限（`addOnly`）、Android API 29+ 通过 MediaStore 直写；随笔拍照选封面仅在点按拍照时按需申请相机权限；**零录音权限、零全局相册读取权限、零第三方统计埋点**。
 - **可靠性与数据边界（A–E）**：个人随笔正文与清稿同事务保存，保存或清稿失败不误报并保留编辑页；SQLite 版本升级保留原库、坏读位单键隔离；内容缓存按域、偏好与时间复用并拒收过期结果；存图取消/超时后相册写入为 0 且临时文件清理，播放代次隔离与保存串行/超时兜底避免串音和并发写入。
 
@@ -91,6 +94,7 @@ iPhone 17e · iOS 26.5 模拟器 · 2026-12-26
 | **每日短笺** | [一言 Hitokoto](https://hitokoto.cn/) | 公开公益语录 HTTPS 接口 | 仅聚合诗词、文学与哲学短句并完整保留出处与作者署名。 |
 | **在线音乐** | [Audius 开放音乐网络](https://audius.co/) | 官方公开开放 API（无密钥直连流播） | 仅实时流式播放创作者允许公开流播（`is_streamable=true`）的曲目，保留音乐人署名；**不提供在线音频下载或盗链转存**，队列按稳定 ID 保存，足迹只附带公开展示信息，不保存流播地址。 |
 | **离线内置音源** | Free Music Archive（HoliznaCC0） | 随包内置 8 首 CC0 音乐 + 4 段试听样音 | 遵循 CC0 1.0 协议，详见[音源与许可](docs/qa/14-流行音乐与来源.md)；The Weeknd 专区仅提供 Apple Music 外部跳转，不进入本地播放队列。 |
+| **精选短片** | [Blender 开源动画馆](https://video.blender.org/) · [NASA Image & Video Library](https://images.nasa.gov/) · [SepiaSearch](https://sepiasearch.org/) · PeerTube（[Framatube](https://framatube.org/) · [TILvids](https://tilvids.com/) · [Spectra](https://spectra.video/)） | 公开零密钥 HTTPS REST API（HLS 自适应流 / MP4）+ 全网关键词检索 + 随包离线短片 | NASA 影像遵循公共领域（Public Domain），Blender Open Movies、SepiaSearch 与 PeerTube 仅收录明确声明 CC 许可且非 NSFW 的适中时长短片，保留来源与创作者署名；不提供在线视频下载或二次分发，离线或弱网时可播放随包内置短片。 |
 
 ### 数据使用与本地存储约束
 
@@ -111,6 +115,8 @@ iPhone 17e · iOS 26.5 模拟器 · 2026-12-26
 | **通用** | Node.js 24.14.0 · npm 11.18.0 |
 | **iOS** | macOS · Xcode · CocoaPods · iOS Simulator |
 | **Android** | Android Studio · JDK（本机验证 20.0.1）· SDK Platform 37 · Build Tools 36.0.0 · NDK 28.2.13676358 |
+
+Android 放映使用 `expo-video 58.0.14` 源码构建。`npm ci` 会通过 [安装脚本](plugins/video/install.mts) 应用可逆补丁，需要 Git 和启用 npm 生命周期脚本。修改 [视频传输与起播策略](plugins/video) 后重新运行 `npm run postinstall` 并重编 Android 开发包。详见[播放链路验收](docs/qa/视频播放链路验收.md)。
 
 开发和修复统一在主工作区的 `master` 上进行。macOS 可双击[开发控制台](scripts/dev/启动开发控制台.command)，输入 `2` 启动 iOS 或 `3` 启动 Android。首次使用 Android 请先在 Android Studio 创建模拟器。
 
@@ -160,7 +166,7 @@ npm run android -- --no-bundler
 
 ### 打包 Android 独立安装包（APK）
 
-按 `preview` 变体编译离线可分发的 Release APK（`app.funonline.preview`，无需 Metro），默认仅打 `arm64-v8a` 单架构并启用原生库压缩与 R8 资源裁剪（包体约 45 MB，较四架构未压缩包缩减约 66%），产物自动归档至被 Git 忽略的 `dist/apk/`，并**自动清理旧包（本地最多仅保留最新 1 份 APK）**：
+按 `preview` 变体编译离线可分发的 Release APK（`app.funonline.preview`，无需 Metro），默认仅打 `arm64-v8a` 单架构并启用原生库压缩与 R8 资源裁剪（包体约 42 MB，较四架构未压缩包缩减约 68%），产物自动归档至被 Git 忽略的 `dist/apk/`，并**自动清理旧包（本地最多仅保留最新 1 份 APK）**：
 
 ```sh
 # 快速增量打包（已匹配 preview 原生目录时跳过 prebuild）
@@ -189,9 +195,9 @@ npm run android:apk:clean
 
 | 目录 | 职责 |
 | --- | --- |
-| [src/app](src/app) · [src/features](src/features) | Expo Router 路由与画报、阅读、乐库、我的四个入口 |
+| [src/app](src/app) · [src/features](src/features) | Expo Router 路由与画报、阅读、放映、乐库、我的五个一级主模块 |
 | [src/ui](src/ui) | 窗口适配、主题、无障碍与手势动效 |
-| [src/data](src/data) · [src/platform](src/platform) | HTTPS 内容、Zustand、TanStack Query、SQLite、本机音频和相册 |
+| [src/data](src/data) · [src/platform](src/platform) | HTTPS 内容（图文、音频与视频）、Zustand、TanStack Query、SQLite、音视频引擎与媒体仲裁、方向控制和相册 |
 | [modules](modules) · [plugins](plugins) | 原生窗口能力与 Expo CNG 配置 |
 | [tests](tests) · [scripts](scripts) | 自动化回归、设备检查和内测分发 |
 

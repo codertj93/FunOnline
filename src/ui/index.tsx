@@ -7,7 +7,7 @@
  *   自动订阅全局主题，满足 iOS ≥44pt / Android ≥48dp 触控热区、动态字体放大与读屏无障碍规范。
  */
 import { usePane } from '@/ui/Window'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Keyboard,
   Platform,
@@ -32,6 +32,7 @@ import { type MediaPlaceholderKind } from './Placeholder'
 import { RemoteImage, type MediaSource } from './RemoteImage'
 import {
   buildTypography,
+  cinemaPalette,
   lightPalette,
   pageGutter,
   radii,
@@ -588,19 +589,28 @@ export function Picture({
   kind?: MediaPlaceholderKind
 }) {
   const { colors } = useTheme()
+  // 稳定 contentPosition 与样式对象引用，避免父组件重渲染时向 expo-image 传递新对象导致多余属性更新
+  const contentPosition = useMemo(
+    () => ({ top: `${focusY}%`, left: '50%' }) as const,
+    [focusY],
+  )
+  const containerStyle = useMemo(
+    () => ({
+      width: '100%' as const,
+      aspectRatio: ratio,
+      borderRadius: radius,
+      borderCurve: 'continuous' as const,
+      backgroundColor: colors.tint,
+    }),
+    [ratio, radius, colors.tint],
+  )
   return (
     <RemoteImage
       src={src}
       kind={kind}
       priority={priority}
-      contentPosition={{ top: `${focusY}%`, left: '50%' }}
-      style={{
-        width: '100%',
-        aspectRatio: ratio,
-        borderRadius: radius,
-        borderCurve: 'continuous',
-        backgroundColor: colors.tint,
-      }}
+      contentPosition={contentPosition}
+      style={containerStyle}
     />
   )
 }
@@ -660,6 +670,7 @@ export function Empty({
 export {
   tapLight,
   radii,
+  cinemaPalette,
   pageGutter,
   useTheme,
   useThemeMode,

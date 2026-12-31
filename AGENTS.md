@@ -17,7 +17,7 @@
 ## 完成定义
 每次变更说明需求编号、设计稿编号、受影响平台和验收用例。先记录预期失败场景，再实现最小闭环，回归相关失败路径。新增依赖说明现有手段不足、原生影响和回退方式。契约变化同批更新样本、文档和调用方。用户可见中文抽离资源，避免散落在业务逻辑中。无理由不得放宽严格类型、忽略检查或把静态样本当线上成功。合并前报告实际运行的检查、失败项及未验证原因。
 代码注释规范：所有新建或重构的源码模块必须包含清晰的中文模块头注释，关键导出函数、组件、状态机、并发/代次保护、平台差异处理及非显而易见的边界条件必须补齐精炼准确的注释（解释“为什么”与约束条件，避免无意义复述代码）。
-双端启动验证规范：每次涉及功能、UI、路由或原生依赖的编码完成后，除运行类型检查、Lint、单测与 `expo-doctor` 外，必须执行实际工程编译与 iOS / Android 模拟器启动验证，并核查首屏及改动页面无红屏、无白屏、无控制台报错后方可宣布完成。
+双端编译与随时可调基线：每次涉及功能、UI、路由、原生依赖或磁盘缓存清理后，除运行类型检查、Lint、单测与 `expo-doctor` 外，必须执行实际工程编译与 iOS / Android 模拟器启动验证，核查首屏及改动页面无红屏、无白屏、无控制台报错后方可宣布完成。**即便 iOS 暂不对外发包，也必须始终保证 `ios/app.xcworkspace` 在 Xcode 中可直接编译、运行与连线真机调试**；严禁在清理缓存时删除 `ios/build/generated`、`ios/build/rncore-facades` 或 `ios/Pods` 而不立即执行 `cd ios && pod install` 并复验 `xcodebuild`（详见 `docs/skills/funonline-expo/SKILL.md` 与 `docs/skills/funonline-release/SKILL.md`）。
 iOS 26 与双端视觉规范：iOS 26+ 悬浮底栏、顶栏圆钮及浮层控件通过 `src/ui/Glass.tsx`（`expo-glass-effect` + `expo-blur`）实现原生液态玻璃折射，必须同时守卫 `isLiquidGlassAvailable()`、`isGlassEffectAPIAvailable()` 与系统「降低透明度」，且禁止在 `GlassView` 上设置 `overflow: 'hidden'` 或对其父容器做 `opacity` 动画；Android 保持一致悬浮胶囊语义并通过显式 `overflow: 'hidden'` 规避 Fabric 圆角缓存丢失。所有 Tab 页底部滚动留白统一通过 `useFloatingClearance()` 动态计算。
 README 与提交前规范：每次提交或推送代码前，必须核查并同步更新 `README.md`（功能说明、技术架构、版本号、Metro/双端启动步骤、`.command` 脚本入口及实机截图链接），确保内容精简、最新、准确且零断链；每次 Git 提交前及推送前，必须核对最新客户端源码、Android 预览 APK、蒲公英实际分发版本与 `README.md` 下载信息。若未分发、校验值不符或无法确认，一律暂停提交和推送。仅文档等不影响客户端的改动可复用核验通过的已分发包（详见 `docs/skills/funonline-release/SKILL.md`）；执行 `scripts/dev/提交前全量校验.command`（或等效命令）确认零敏感文件与零构建产物泄漏，提交信息清晰克制。
 Android 内测分发统一使用 `scripts/publish_pgyer.py` 和本机登录钥匙串中的蒲公英 API Key。禁止在脚本、配置文件、命令参数、日志、提交或对话中展示密钥。

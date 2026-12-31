@@ -7,7 +7,7 @@
  * - 加载失败（error）：停光并呈现静态语义兜底占位图（MediaPlaceholder），弱网下支持有界原地重试（最多 3 次 · PV13）；
  * - 本地资源（number / file://）：禁用过渡淡入避免旋转黑胶或滑动切页闪烁。
  */
-import { useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
 import {
   Image,
@@ -47,6 +47,8 @@ export type RemoteImageProps = {
   showSkeleton?: boolean
   /** 远端加载失败时是否允许原地轻触重试（默认仅在非紧凑、非唱片远端图开启 · PV13） */
   retryable?: boolean
+  /** 是否自动播放动图（GIF/Animated WebP），画报封面与列表默认关闭以防视觉闪烁与持续解码耗电 */
+  autoplay?: boolean
   accessible?: boolean
   accessibilityLabel?: string
   style?: StyleProp<ViewStyle>
@@ -54,10 +56,10 @@ export type RemoteImageProps = {
 }
 
 /** 换源时隔离旧原生回调，避免迟到的失败覆盖新图，重试不改变磁盘缓存地址。 */
-export function RemoteImage(props: RemoteImageProps) {
+export const RemoteImage = memo(function RemoteImage(props: RemoteImageProps) {
   const { src } = props
   return <ImageRequest key={typeof src === 'number' ? src : src.uri} {...props} />
-}
+})
 
 function ImageRequest({
   src,
@@ -71,6 +73,7 @@ function ImageRequest({
   compact = false,
   showSkeleton = true,
   retryable,
+  autoplay = false,
   accessible = false,
   accessibilityLabel,
   style,
@@ -101,11 +104,21 @@ function ImageRequest({
       : previous)
   }
 
-  function finish(status: 'loaded' | 'error') {
-    setRequest(previous => previous.attempt === effectiveAttempt && previous.status === 'loading'
-      ? { attempt: effectiveAttempt, status }
-      : previous)
-  }
+  const handleLoad = useCallback(() => {
+    setRequest((previous) =>
+      previous.attempt === effectiveAttempt && previous.status === 'loading'
+        ? { attempt: effectiveAttempt, status: 'loaded' }
+        : previous,
+    )
+  }, [effectiveAttempt])
+
+  const handleError = useCallback(() => {
+    setRequest((previous) =>
+      previous.attempt === effectiveAttempt && previous.status === 'loading'
+        ? { attempt: effectiveAttempt, status: 'error' }
+        : previous,
+    )
+  }, [effectiveAttempt])
 
   if (isUri && !isLocalFile && !isRemoteHttps) {
     return <View style={[styles.root, style]}><MediaPlaceholder kind={kind} dark={dark} compact={compact} /></View>
@@ -136,12 +149,13 @@ function ImageRequest({
         priority={priority}
         contentPosition={contentPosition}
         cachePolicy={isUri ? 'memory-disk' : 'memory'}
+        autoplay={autoplay}
         transition={effectiveTransition}
         accessible={accessible}
         accessibilityLabel={accessibilityLabel}
         contentFit={contentFit}
-        onLoad={isRemoteHttps ? () => finish('loaded') : undefined}
-        onError={isRemoteHttps ? () => finish('error') : undefined}
+        onLoad={isRemoteHttps ? handleLoad : undefined}
+        onError={isRemoteHttps ? handleError : undefined}
         style={[StyleSheet.absoluteFill, imageStyle]}
       />
       {currentStatus === 'error' && canRetryNow ? (

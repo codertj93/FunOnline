@@ -88,21 +88,31 @@ export function normalizeHttpsUrl(
   }
 }
 
-/** 从一段 HTML 中提取第一张有效 HTTPS 图片链接（忽略像素统计图与头像占位图）。 */
+/**
+ * 从一段 HTML 中提取首张有效 HTTPS 静态配图（忽略像素统计图与头像占位图）：
+ * - 优先选用非 GIF 的静态图片（JPG/PNG/WebP），避免部分资讯站首图为多帧轮播 GIF 导致
+ *   阅读页封面观感类似“反复自动刷新”并持续消耗解码算力；
+ * - 仅当全文无任何静态配图时才降级回落至首张 GIF。
+ */
 export function extractFirstImage(html: string): string | null {
   if (!html) return null
   const decoded = decodeMarkup(html)
   const regex = /<img[^>]+(?:src|data-src)\s*=\s*["']([^"']+)["'][^>]*>/gi
   let match: RegExpExecArray | null
+  let gifFallback: string | null = null
   while ((match = regex.exec(decoded)) !== null) {
     const candidate = normalizeHttpsUrl(match[1], true)
     if (!candidate) continue
     if (/\/(pixel|beacon|spacer|emoji|avatar|gravatar)\b/i.test(candidate)) {
       continue
     }
+    if (/\.gif(?:$|[?#])/i.test(candidate)) {
+      gifFallback ??= candidate
+      continue
+    }
     return candidate
   }
-  return null
+  return gifFallback
 }
 
 /** XML、CDATA 与 HTML 可能各转义一次，限制解码次数，避免恶意嵌套无限处理。 */

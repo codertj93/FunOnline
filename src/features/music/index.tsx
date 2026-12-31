@@ -587,7 +587,7 @@ export function Music() {
   return (
     <SafeScreen>
       <HomeBar
-        title={w.tabs[2]}
+        title={w.tabs[3]}
         action={
           <View style={ts.row}>
             <Icon

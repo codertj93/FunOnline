@@ -19,7 +19,7 @@ const config: ExpoConfig = {
   ios: { bundleIdentifier: id },
   android: {
     package: id,
-    versionCode: 5,
+    versionCode: 8,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#F8EFDF',
@@ -31,6 +31,7 @@ const config: ExpoConfig = {
       'android.permission.READ_MEDIA_AUDIO',
       'android.permission.READ_MEDIA_VIDEO',
       'android.permission.READ_EXTERNAL_STORAGE',
+      ...(variant === 'preview' ? ['android.permission.SYSTEM_ALERT_WINDOW'] : []),
     ],
   },
   plugins: [
@@ -61,6 +62,13 @@ const config: ExpoConfig = {
       },
     ],
     [
+      'expo-video',
+      {
+        supportsBackgroundPlayback: false,
+        supportsPictureInPicture: false,
+      },
+    ],
+    [
       'expo-image-picker',
       {
         photosPermission: false,
@@ -80,7 +88,7 @@ const config: ExpoConfig = {
   ],
   extra: {
     variant,
-    androidBuild: 5,
+    androidBuild: 8,
     androidDownloadUrl: 'https://www.pgyer.com/suishenhuabao',
     eas: { projectId },
   },

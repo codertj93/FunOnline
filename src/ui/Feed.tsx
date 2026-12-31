@@ -59,6 +59,27 @@ export function FeedList<T>({
   const heights = useRef(new Map<number, number>())
   const current = useRef({ items, groupIds, keyOf })
   const pending = useRef<number | null>(null)
+  const recordAnchor = (offsetY: number) => {
+    const y = Math.max(0, offsetY)
+    if (pending.current !== null) return
+    const data = current.current
+    let local = y - header.current
+    point.current = null
+    if (local < 0) return
+    for (let index = 0; index < data.items.length; index++) {
+      const size = heights.current.get(index)
+      if (!size) break
+      if (local < size) {
+        point.current = {
+          id: data.keyOf(data.items[index]),
+          index,
+          fraction: local / size,
+        }
+        break
+      }
+      local -= size
+    }
+  }
   useLayoutEffect(() => {
     current.current = { items, groupIds, keyOf }
   })
@@ -130,6 +151,7 @@ export function FeedList<T>({
             onRefresh={refresh}
             tintColor={colors.green}
             colors={[colors.green]}
+            progressBackgroundColor={colors.white}
           />
         ) : undefined
       }
@@ -138,27 +160,9 @@ export function FeedList<T>({
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       showsVerticalScrollIndicator={false}
-      onScroll={({ nativeEvent }) => {
-        const y = Math.max(0, nativeEvent.contentOffset.y)
-        if (pending.current !== null) return
-        let local = y - header.current
-        point.current = null
-        if (local < 0) return
-        for (let index = 0; index < items.length; index++) {
-          const size = heights.current.get(index)
-          if (!size) break
-          if (local < size) {
-            point.current = {
-              id: keyOf(items[index]),
-              index,
-              fraction: local / size,
-            }
-            break
-          }
-          local -= size
-        }
-      }}
-      scrollEventThrottle={80}
+      // PERF-01：仅在滚动停稳时计算首个可见锚点，避免 120Hz 滑动期间每帧在 JS 线程遍历行高表
+      onScrollEndDrag={({ nativeEvent }) => recordAnchor(nativeEvent.contentOffset.y)}
+      onMomentumScrollEnd={({ nativeEvent }) => recordAnchor(nativeEvent.contentOffset.y)}
       contentContainerStyle={{
         paddingHorizontal: pageGutter(width),
         paddingTop: 10,

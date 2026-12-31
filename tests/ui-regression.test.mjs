@@ -321,3 +321,10 @@ test('E03 / E05 / PV05 / PV07 / PV08 / PV09 / PV12 / PV13 / E07 / E10 · 关键 
   assert.match(previewSrc, /list\.length > 1 \?/)
   assert.doesNotMatch(previewSrc, /icon=\{Close\}[^\n]*disabled=\{busy\}/)
 })
+
+test('T11 · 深浅主题色板映射到导航容器底色时与纸面色完全一致', async () => {
+  const { buildNavigationColors } = await import('../src/ui/navigationSurface.ts')
+  assert.equal(buildNavigationColors(darkPalette).background, darkPalette.paper)
+  assert.equal(buildNavigationColors(lightPalette).background, lightPalette.paper)
+  assert.ok(relativeLuminance(buildNavigationColors(darkPalette).background) < 0.02)
+})

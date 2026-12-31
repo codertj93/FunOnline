@@ -166,3 +166,41 @@ test('T11 · Android 原生导航栏在 API 30+ 直接写 WindowInsetsController
   assert.match(native, /onConfigurationChanged/)
   assert.match(native, /onWindowFocusChanged/)
 })
+
+test('T11 · 导航容器 ThemeProvider 与原生根窗口底色跟随深浅主题，杜绝 iOS 出栈白角块', async () => {
+  const { buildNavigationColors } = await import('../src/ui/navigationSurface.ts')
+
+  const darkNav = buildNavigationColors({
+    paper: '#121417',
+    white: '#1B1F25',
+    ink: '#F3EFE8',
+    line: '#2B3038',
+    green: '#FF9965',
+    red: '#E56B5B',
+  })
+  assert.equal(darkNav.background, '#121417')
+  assert.equal(darkNav.card, '#1B1F25')
+  assert.equal(darkNav.text, '#F3EFE8')
+  assert.notEqual(darkNav.background, 'rgb(242, 242, 242)')
+
+  const lightNav = buildNavigationColors({
+    paper: '#FCFAF5',
+    white: '#FFFFFF',
+    ink: '#201F1B',
+    line: '#E7E2DA',
+    green: '#AC3917',
+    red: '#B22F24',
+  })
+  assert.equal(lightNav.background, '#FCFAF5')
+  assert.equal(lightNav.card, '#FFFFFF')
+
+  const root = read('src/app/_layout.tsx')
+  assert.match(root, /ThemeProvider/)
+  assert.match(root, /<ThemeProvider value=\{navigationTheme\}>/)
+  assert.match(root, /buildNavigationColors\(colors\)/)
+  assert.match(root, /SystemUI\.setBackgroundColorAsync\(colors\.paper\)/)
+  assert.match(root, /<GestureHandlerRootView style=\{\{ flex: 1, backgroundColor: colors\.paper \}\}>/)
+
+  const tabs = read('src/app/(tabs)/_layout.tsx')
+  assert.match(tabs, /sceneStyle:\s*\{\s*backgroundColor:\s*colors\.paper\s*\}/)
+})

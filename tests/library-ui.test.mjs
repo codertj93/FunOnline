@@ -20,6 +20,7 @@ function storageScreen() {
   const modules = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     react: {
+      useEffect() {},
       useState(initial) {
         const key = cursor++
         state[key] ??= initial
@@ -37,6 +38,20 @@ function storageScreen() {
     '@/data/library': { useLibrary: () => ({ favorites: [], history: [], read: [] }) },
     '@/data/localTracks': { useLocalTracks: () => [] },
     '@/data/notes': { useLocalNotes: () => [] },
+    '@/data/videoSources': { useVideoCatalog: (sel) => sel({ favorites: [] }) },
+    '@/features/video/copy': {
+      videoCopy: {
+        savedVideosCount: '收藏短片',
+        videoCacheTitle: '视频播放缓存',
+        videoCacheInfo: '仅清理视频缓存',
+        videoCacheClear: '清理视频缓存',
+        videoCacheCleared: '已清理视频缓存',
+      },
+    },
+    '@/platform/videoEngine': {
+      clearVideoDiskCache: async () => true,
+      readVideoCacheBytes: async () => 0,
+    },
     '@/platform/diagnostics': { diagnostics: () => '' },
     'react-native': {},
     './shared': {},

@@ -3,13 +3,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { regions, grid, clearance, restoreRow, project, isRootTabPath, isNestedSubRoute } from '../src/ui/adaptive.ts'
 
-test('T11 · compact bottom tab bar shows only on the four root tabs and hides on pushed sub-screens', () => {
-  for (const root of ['/', '/news', '/music', '/library', '/news/']) {
+test('T11 · compact bottom tab bar shows only on the five root tabs and hides on pushed sub-screens', () => {
+  for (const root of ['/', '/news', '/cinema', '/music', '/library', '/news/', '/cinema/']) {
     assert.equal(isRootTabPath(root), true, root)
   }
   for (const sub of [
+    '/gallery',
     '/search',
     '/category/自然',
+    '/video/sample_video_horizon',
     '/news/channels',
     '/news/compose',
     '/news/article/sound',
@@ -25,6 +27,7 @@ test('T11 · compact bottom tab bar shows only on the four root tabs and hides o
     assert.equal(isNestedSubRoute(['(tabs)', '(wall)'], sub), true, sub)
   }
   assert.equal(isNestedSubRoute(['(tabs)', '(wall)'], '/'), false)
+  assert.equal(isNestedSubRoute(['(tabs)', 'cinema'], '/cinema'), false)
   assert.equal(isNestedSubRoute(['(tabs)', '(wall)', 'search'], '/'), true)
   assert.equal(isNestedSubRoute(['(tabs)', 'news', 'article', '[id]'], '/news'), true)
 })

@@ -13,8 +13,8 @@ export function regions(width: number, height: number, d: Division | null) {
   return { axis: vertical ? 'vertical' : 'horizontal', before, after, gap } as const
 }
 
-/** 仅在四栏一级首页显示紧凑端底部 TabBar；推入任意二级子页面时自动隐藏底栏（对标 iOS hidesBottomBarWhenPushed）。 */
-const ROOT_TAB_PATHS = new Set(['/', '/news', '/music', '/library'])
+/** 仅在五栏一级首页（画报 / 阅读 / 放映 / 乐库 / 我的）显示紧凑端底部 TabBar；推入任意二级子页面时自动隐藏底栏（对标 iOS hidesBottomBarWhenPushed）。 */
+const ROOT_TAB_PATHS = new Set(['/', '/news', '/cinema', '/music', '/library'])
 
 export function isRootTabPath(pathname: string): boolean {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname

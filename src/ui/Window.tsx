@@ -1,15 +1,44 @@
 /** 当前窗口的分区、内容尺寸与实测导航占区。只移动容器，不随尺寸重建导航栈。 */
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Platform, StyleSheet, View, useWindowDimensions, type NativeSyntheticEvent, type ViewProps } from 'react-native'
 import { requireNativeView, requireOptionalNativeModule } from 'expo'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { regions, type Division } from './adaptive'
 
-type ProbeProps = ViewProps & { darkSurface?: boolean; onDivision: (event: NativeSyntheticEvent<Division>) => void }
+type ProbeProps = ViewProps & {
+  darkSurface?: boolean
+  immersive?: boolean
+  onDivision: (event: NativeSyntheticEvent<Division>) => void
+}
 // 开发期间旧壳仍可回到单栏。正式验证必须检查原生模块实际存在。
 const Probe = requireOptionalNativeModule('FunWindow')
   ? requireNativeView<ProbeProps>('FunWindow')
   : null
+
+const immersiveListeners = new Set<() => void>()
+let immersiveActive = false
+
+/** 全局切换横屏视频沉浸式系统栏（仅作用于根窗口 FunWindow，退出时务必恢复 false）。 */
+export function setImmersiveSystemBars(active: boolean) {
+  if (immersiveActive === active) return
+  immersiveActive = active
+  immersiveListeners.forEach((fn) => fn())
+}
+
+function subscribeImmersive(listener: () => void) {
+  immersiveListeners.add(listener)
+  return () => {
+    immersiveListeners.delete(listener)
+  }
+}
+
+export function useImmersiveSystemBars() {
+  return useSyncExternalStore(
+    subscribeImmersive,
+    () => immersiveActive,
+    () => false,
+  )
+}
 
 const Geometry = createContext<Division | null>(null)
 const Dock = createContext(0)
@@ -19,6 +48,7 @@ const Report = createContext<(height: number) => void>(() => {})
 export function WindowProvider({ children, darkSurface }: { children: ReactNode; darkSurface: boolean }) {
   const [division, setDivision] = useState<Division | null>(null)
   const [height, setHeight] = useState(0)
+  const immersive = useImmersiveSystemBars()
   return (
     <Geometry.Provider value={division}>
       <Report.Provider value={setHeight}>
@@ -32,12 +62,28 @@ export function WindowProvider({ children, darkSurface }: { children: ReactNode;
               style={StyleSheet.absoluteFill}
             >
               <Probe
-                {...(Platform.OS === 'android' ? { darkSurface } : {})}
+                {...(Platform.OS === 'android' ? { darkSurface, immersive } : {})}
                 style={StyleSheet.absoluteFill}
                 pointerEvents="none"
                 accessible={false}
-                onDivision={({nativeEvent: {width, height, x, y, w, h}}) =>
-                  setDivision(w || h ? {width, height, x, y, w, h} : null)}
+                onDivision={({ nativeEvent: { width, height, x, y, w, h } }) => {
+                  // 浅比较去重：原生布局回调返回相同几何参数时不触发根树重渲染
+                  setDivision((prev) => {
+                    if (!w && !h) return prev === null ? prev : null
+                    if (
+                      prev &&
+                      prev.width === width &&
+                      prev.height === height &&
+                      prev.x === x &&
+                      prev.y === y &&
+                      prev.w === w &&
+                      prev.h === h
+                    ) {
+                      return prev
+                    }
+                    return { width, height, x, y, w, h }
+                  })
+                }}
               />
             </View>
           ) : null}

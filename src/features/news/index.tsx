@@ -7,7 +7,7 @@
  *   彻底根治单列表替换数据源引起的切段抖动；
  * - 支持「我的随笔」本地创作、编辑、删除与自动草稿恢复，并全量接入全局日夜主题。
  */
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Text, View } from 'react-native'
 import {
@@ -277,15 +277,22 @@ export function News() {
     )
   }
 
-  const baseArticles = showSkeleton ? [] : liveArticles
   const activeChannel = channel ? w.channels[channel] : undefined
+  // 缓存四个分段的数据源数组引用，避免点击切换或已读状态更新时触发无关分页的 FlatList 重建
+  const sectionLists = useMemo<ReadingEntry[][]>(() => {
+    const base = showSkeleton ? [] : liveArticles
+    return [
+      readingList(base, 0, activeChannel),
+      readingList(base, 1, activeChannel),
+      readingList(base, 2, activeChannel),
+      localNotes,
+    ]
+  }, [showSkeleton, liveArticles, activeChannel, localNotes])
 
   const pages = copy.sections.map((_, tabIndex) => {
     const tabIsMyNotes = tabIndex === 3
     const tabSkeleton = !tabIsMyNotes && showSkeleton
-    const tabItems: ReadingEntry[] = tabIsMyNotes
-      ? localNotes
-      : readingList(baseArticles, tabIndex, activeChannel)
+    const tabItems = sectionLists[tabIndex] ?? []
 
     return (
       <FeedList<ReadingEntry>

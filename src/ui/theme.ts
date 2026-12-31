@@ -102,6 +102,26 @@ export const darkPalette: Record<keyof typeof lightPalette, string> = {
 
 export type Palette = typeof darkPalette
 
+/**
+ * 沉浸媒体影院语义色板（UI-01）：
+ * 统一画报深色封面、全屏大图预览、黑胶播放器与横屏视频播放器的暗幕对比度与控制条层次，
+ * 避免各深色沉浸页分散硬编码色值。
+ */
+export const cinemaPalette = {
+  backdrop: '#090C11',
+  surface: '#141922',
+  scrimTop: 'rgba(6, 10, 18, 0.78)',
+  scrimBottom: 'rgba(6, 10, 18, 0.88)',
+  pill: 'rgba(18, 22, 30, 0.76)',
+  pillBorder: 'rgba(255, 255, 255, 0.16)',
+  ink: '#FFFFFF',
+  muted: 'rgba(255, 255, 255, 0.76)',
+  subtle: 'rgba(255, 255, 255, 0.48)',
+  accent: '#FF9965',
+  trackBg: 'rgba(255, 255, 255, 0.24)',
+  trackBuffered: 'rgba(255, 255, 255, 0.46)',
+} as const
+
 const validModes: readonly ThemeMode[] = ['system', 'light', 'dark']
 
 /** 校验并还原持久化的主题模式，损坏或未知值一律安全回落至跟随系统。 */

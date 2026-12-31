@@ -1155,3 +1155,30 @@ test('E11 · 普通分段不订阅收藏快照，来源列表仅订阅自身类�
     }
   }
 })
+
+test('RSS 动图防闪守卫 · 优先跳过轮播 GIF 取静态配图，全站 RemoteImage 默认禁止自动播动图', async () => {
+  const { extractFirstImage } = await import('../src/data/rss.ts')
+  const { readFileSync } = await import('node:fs')
+
+  const mixedHtml = `
+    <p><img src="//files.toodaylab.com/2026/12/mcfans_00.gif" /></p>
+    <p><img src="//files.toodaylab.com/2026/12/mcfans_01.jpg" /></p>
+  `
+  assert.equal(
+    extractFirstImage(mixedHtml),
+    'https://files.toodaylab.com/2026/12/mcfans_01.jpg',
+  )
+
+  const gifOnlyHtml = '<p><img src="https://files.toodaylab.com/only.gif?v=1" /></p>'
+  assert.equal(
+    extractFirstImage(gifOnlyHtml),
+    'https://files.toodaylab.com/only.gif?v=1',
+  )
+
+  const remoteImageSrc = readFileSync(new URL('../src/ui/RemoteImage.tsx', import.meta.url), 'utf8')
+  assert.match(remoteImageSrc, /autoplay\s*=\s*false/)
+  assert.match(remoteImageSrc, /autoplay=\{autoplay\}/)
+
+  const windowSrc = readFileSync(new URL('../src/ui/Window.tsx', import.meta.url), 'utf8')
+  assert.match(windowSrc, /prev\.width === width &&[\s\S]*prev\.h === h/)
+})

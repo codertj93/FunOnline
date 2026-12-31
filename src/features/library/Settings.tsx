@@ -25,6 +25,13 @@ import {
   type WallpaperMood,
 } from '@/data/live'
 import { ALL_ARTICLE_SOURCES } from '@/data/liveSources'
+import {
+  activeVideoSourceNames,
+  clearAllVideoActivity,
+  refreshVideoCatalog,
+  useVideoCatalog,
+  VIDEO_CACHE_TTL_MS,
+} from '@/data/videoSources'
 import { clearRecentHistory } from '@/data/visits'
 import {
   checkAndroidUpdate,
@@ -110,6 +117,7 @@ export function Settings() {
   const androidRelease = getCurrentAndroidRelease()
   const liveStatus = useLiveStatus()
   const contentPrefs = useContentPrefs()
+  const videoCatalog = useVideoCatalog()
 
   // 定时更新当前时钟，避免在 render 阶段调用不纯函数 Date.now()
   useEffect(() => {
@@ -149,12 +157,16 @@ export function Settings() {
   }
 
   async function handleRefreshLive() {
-    if (liveStatus.refreshing) return
-    const ok = await refreshLiveContent(true, true)
+    if (liveStatus.refreshing || videoCatalog.refreshing) return
+    const [ok, videoOk] = await Promise.all([
+      refreshLiveContent(true, true),
+      refreshVideoCatalog(true),
+    ])
     setNowMs(Date.now())
+    const anyOk = ok || videoOk
     toast.show({
-      title: ok ? w.liveRefreshed : w.liveRefreshFail,
-      tone: ok ? 'success' : 'info',
+      title: anyOk ? w.liveRefreshed : w.liveRefreshFail,
+      tone: anyOk ? 'success' : 'info',
     })
   }
 
@@ -169,6 +181,7 @@ export function Settings() {
       ...liveStatus.sources.photos,
       ...liveStatus.sources.articles,
       ...liveStatus.sources.tracks,
+      ...activeVideoSourceNames(videoCatalog),
     ]),
   )
   // 按域保留各自最后成功时间，不能用图片刚收到的回执替旧文章或音乐背书。
@@ -177,21 +190,46 @@ export function Settings() {
     articles: liveStatus.liveArticlesCount,
     tracks: liveStatus.liveTracksCount,
   }
-  const syncRows = libraryKinds.flatMap((kind, index) => {
-    const count = domainCounts[kind]
-    if (!count) return []
-    const at = liveStatus.domainFetchedAt[kind]
-    const clock = at && at > 0 && at <= nowMs + FUTURE_CLOCK_SKEW_MS
-      ? formatSyncTimestamp(at, nowMs)
+  const videoClock =
+    videoCatalog.fetchedAt &&
+    videoCatalog.fetchedAt > 0 &&
+    videoCatalog.fetchedAt <= nowMs + FUTURE_CLOCK_SKEW_MS
+      ? formatSyncTimestamp(videoCatalog.fetchedAt, nowMs)
       : ''
-    return [{
-      kind,
-      label: copy.groups[index + 1],
-      count,
-      clock,
-      stale: !clock || !at || nowMs - at >= CACHE_TTL_MS,
-    }]
-  })
+  const syncRows = [
+    ...libraryKinds.flatMap((kind, index) => {
+      const count = domainCounts[kind]
+      if (!count) return []
+      const at = liveStatus.domainFetchedAt[kind]
+      const clock =
+        at && at > 0 && at <= nowMs + FUTURE_CLOCK_SKEW_MS
+          ? formatSyncTimestamp(at, nowMs)
+          : ''
+      return [
+        {
+          kind: kind as string,
+          label: copy.groups[index + 1],
+          count,
+          clock,
+          stale: !clock || !at || nowMs - at >= CACHE_TTL_MS,
+        },
+      ]
+    }),
+    ...(videoCatalog.liveVideos.length > 0
+      ? [
+          {
+            kind: 'videos',
+            label: copy.groups[4],
+            count: videoCatalog.liveVideos.length,
+            clock: videoClock,
+            stale:
+              !videoClock ||
+              !videoCatalog.fetchedAt ||
+              nowMs - videoCatalog.fetchedAt >= VIDEO_CACHE_TTL_MS,
+          },
+        ]
+      : []),
+  ]
 
   async function clear() {
     if (
@@ -205,9 +243,12 @@ export function Settings() {
     )
       return
     const cleared = clearRecentHistory()
-    toast.show(cleared
-      ? { title: copy.cleared, tone: 'success' }
-      : { title: w.writeError, tone: 'error' })
+    const videoCleared = clearAllVideoActivity()
+    toast.show(
+      cleared && videoCleared
+        ? { title: copy.cleared, tone: 'success' }
+        : { title: w.writeError, tone: 'error' },
+    )
   }
 
   async function handleCheckUpdate() {

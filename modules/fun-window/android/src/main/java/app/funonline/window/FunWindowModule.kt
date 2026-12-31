@@ -14,9 +14,12 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
+import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import expo.modules.kotlin.AppContext
@@ -34,6 +37,9 @@ class FunWindowModule : Module() {
       Prop("darkSurface") { view: FunWindowView, dark: Boolean ->
         view.darkSurface = dark
       }
+      Prop("immersive") { view: FunWindowView, hidden: Boolean ->
+        view.immersive = hidden
+      }
     }
   }
 }
@@ -45,6 +51,14 @@ class FunWindowView(context: Context, appContext: AppContext) : ExpoView(context
 
   /** 系统浅色模式下仍可能显示深色画报，图标必须由实际页面底色决定。 */
   var darkSurface: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      scheduleNavigationBar()
+    }
+
+  /** 横屏视频全屏沉浸模式：隐藏状态栏与系统导航栏，手势边缘呼出后自动再隐藏，退出时立即还原。 */
+  var immersive: Boolean = false
     set(value) {
       if (field == value) return
       field = value
@@ -76,9 +90,23 @@ class FunWindowView(context: Context, appContext: AppContext) : ExpoView(context
       val appearance = if (darkSurface) 0 else mask
       val controller = window.insetsController ?: window.decorView.windowInsetsController
       controller?.setSystemBarsAppearance(appearance, mask)
+      if (immersive) {
+        controller?.systemBarsBehavior =
+          WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+      } else {
+        controller?.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+      }
     } else {
-      WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars =
-        !darkSurface
+      val compat = WindowCompat.getInsetsController(window, window.decorView)
+      compat.isAppearanceLightNavigationBars = !darkSurface
+      if (immersive) {
+        compat.systemBarsBehavior =
+          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        compat.hide(WindowInsetsCompat.Type.systemBars())
+      } else {
+        compat.show(WindowInsetsCompat.Type.systemBars())
+      }
     }
   }
 

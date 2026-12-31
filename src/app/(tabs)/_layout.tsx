@@ -1,5 +1,5 @@
 /**
- * 四栏主导航布局（画报 / 阅读 / 乐库 / 我的 · 适配 iOS 26 悬浮液态玻璃底栏）
+ * 五栏主导航布局（画报 / 阅读 / 放映 / 乐库 / 我的 · 适配 iOS 26 悬浮液态玻璃底栏）
  *
  * 设计与双端兼容细节：
  * - 底栏采用悬浮胶囊（position: 'absolute'）凌驾于滚动内容之上，使列表内容在 iOS 26 原生
@@ -34,7 +34,7 @@ import { useSession } from '@/platform/player'
 import { isNestedSubRoute } from '@/ui/adaptive'
 import { usePane, useReportDock } from '@/ui/Window'
 import { Tabs, router, usePathname, useSegments } from 'expo-router'
-import { Landscape, Journal, MusicNotes, Profile } from '@/ui/icons'
+import { Film, Landscape, Journal, MusicNotes, Profile } from '@/ui/icons'
 import { Mini } from '@/features/music'
 import { radii, useTheme } from '@/ui'
 import { LiquidSurface } from '@/ui/Glass'
@@ -44,8 +44,9 @@ import { w } from '@/ui/words'
 const sections = [
   { name: '(wall)', href: '/' as const, Glyph: Landscape, title: w.tabs[0] },
   { name: 'news', href: '/news' as const, Glyph: Journal, title: w.tabs[1] },
-  { name: 'music', href: '/music' as const, Glyph: MusicNotes, title: w.tabs[2] },
-  { name: 'library', href: '/library' as const, Glyph: Profile, title: w.tabs[3] },
+  { name: 'cinema', href: '/cinema' as const, Glyph: Film, title: w.tabs[2] },
+  { name: 'music', href: '/music' as const, Glyph: MusicNotes, title: w.tabs[3] },
+  { name: 'library', href: '/library' as const, Glyph: Profile, title: w.tabs[4] },
 ]
 
 const PILL_PAD = 5
@@ -137,7 +138,7 @@ function FloatingTabBar({
         <Image
           accessible={false}
           pointerEvents="none"
-          source={art[[0, 4, 7, 1][state.index]]}
+          source={art[[0, 4, 2, 7, 1][state.index] ?? 0]}
           contentFit="cover"
           style={StyleSheet.absoluteFill}
         />
@@ -161,10 +162,10 @@ function FloatingTabBar({
         pointerEvents="box-none"
         style={rail ? {
           position: 'absolute', left: insets.left + 10,
-          bottom: (height - insets.top + insets.bottom - 260) / 2, width: 68,
+          bottom: (height - insets.top + insets.bottom - 310) / 2, width: 68,
           zIndex: 20,
         } : {
-          paddingHorizontal: Platform.OS === 'ios' ? 18 : 16,
+          paddingHorizontal: Platform.OS === 'ios' ? 14 : 12,
           alignItems: 'center',
           zIndex: 20,
         }}
@@ -193,7 +194,7 @@ function FloatingTabBar({
               flexDirection: rail ? 'column' : 'row',
               alignItems: 'center',
               padding: PILL_PAD,
-              height: rail ? 260 : labels ? barHeight : 62,
+              height: rail ? 310 : labels ? barHeight : 62,
             }}
           >
             {/* UI 线程弹簧滑动选中透镜，兼容 iOS 26 液态玻璃与 Android Fabric 圆角 */}
@@ -301,6 +302,7 @@ function FloatingTabBar({
 }
 
 export default function Navigation() {
+  const { colors } = useTheme()
   const report = useReportDock()
   const [typing, setTyping] = useState(false)
 
@@ -321,7 +323,12 @@ export default function Navigation() {
   return (
     <Tabs
       backBehavior="history"
-      screenOptions={{ headerShown: false, animation: 'none' }}
+      screenOptions={{
+        headerShown: false,
+        animation: 'none',
+        // 显式将各 Tab 场景容器底色与全局纸面主题对齐，避免底层透出 React Navigation 默认浅灰底。
+        sceneStyle: { backgroundColor: colors.paper },
+      }}
       tabBar={(props) => (typing ? null : <FloatingTabBar {...props} />)}
     >
       {sections.map(({ name, title }) => (

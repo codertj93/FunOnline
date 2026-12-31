@@ -17,6 +17,10 @@ const codes = [
   'motionPreference',
   'photoWrite',
   'photoCleanup',
+  'videoSource',
+  'videoPlayback',
+  'videoOrientation',
+  'videoCache',
 ] as const
 export type FaultCode = (typeof codes)[number]
 const counts = new Map<FaultCode, number>()
